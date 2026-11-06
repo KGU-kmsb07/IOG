@@ -1,0 +1,1478 @@
+{
+  "status": "frozen_research_evaluation",
+  "origin": "2026-10-31T23:59:00+09:00",
+  "start": "2026-11-01",
+  "end": "2026-11-04",
+  "forecast_end": "2026-11-07",
+  "overlap_with_used_targets": [],
+  "selection_changed": false,
+  "results": {
+    "P1": {
+      "models": {
+        "chronos2": {
+          "n": 3,
+          "MAE": 3839.203125,
+          "RMSE": 5044.615389612754,
+          "WAPE": 1.7171240216175923,
+          "Bias": -3293.9947916666665,
+          "direction_accuracy": 66.66666666666667,
+          "status": "evaluated"
+        },
+        "chronos2+fx": {
+          "n": 3,
+          "MAE": 4197.036458333333,
+          "RMSE": 5748.294691608309,
+          "WAPE": 1.8771687476705181,
+          "Bias": -4197.036458333333,
+          "direction_accuracy": 66.66666666666667,
+          "status": "evaluated"
+        },
+        "lightgbm": {
+          "n": 3,
+          "MAE": 4776.3464913138305,
+          "RMSE": 4824.475369375648,
+          "WAPE": 2.1362712596260143,
+          "Bias": 1439.731329442778,
+          "direction_accuracy": 33.333333333333336,
+          "status": "evaluated"
+        },
+        "technical.rsi": {
+          "n": 3,
+          "MAE": 5747.664751487096,
+          "RMSE": 6192.945544193594,
+          "WAPE": 2.570703578749353,
+          "Bias": 3998.13312672553,
+          "direction_accuracy": 33.333333333333336,
+          "status": "evaluated"
+        },
+        "timesfm": {
+          "n": 3,
+          "MAE": 3301.0052083333335,
+          "RMSE": 3593.771882417527,
+          "WAPE": 1.4764093365635482,
+          "Bias": 379.8489583333333,
+          "direction_accuracy": 66.66666666666667,
+          "status": "evaluated"
+        },
+        "timesfm+fx": {
+          "n": 3,
+          "MAE": 2793.3125,
+          "RMSE": 3536.063749403247,
+          "WAPE": 1.2493384271338055,
+          "Bias": -1145.6458333333333,
+          "direction_accuracy": 66.66666666666667,
+          "status": "evaluated"
+        },
+        "wma3.recursive": {
+          "n": 3,
+          "MAE": 5587.962962962959,
+          "RMSE": 6511.8057160151475,
+          "WAPE": 2.499275272290552,
+          "Bias": 5587.962962962959,
+          "direction_accuracy": 33.333333333333336,
+          "status": "evaluated"
+        }
+      },
+      "predictions": {
+        "chronos2": {
+          "id": "chronos2",
+          "target": "P1",
+          "status": "available",
+          "selectable": true,
+          "metrics": {},
+          "reason": null,
+          "forecast": {
+            "2026-11-01": 0.0,
+            "2026-11-02": 220614.25,
+            "2026-11-03": 220317.8125,
+            "2026-11-04": 219935.953125,
+            "2026-11-05": 219801.828125,
+            "2026-11-06": 219893.671875,
+            "2026-11-07": 0.0
+          },
+          "anchor": 225000.0,
+          "previous_anchor": 232000.0,
+          "training_count": 1024,
+          "training_start": "2022-08-19",
+          "training_end": "2026-10-30",
+          "training_gaps": [
+            "2026-06-03",
+            "2026-07-17"
+          ],
+          "input_hash": "4c29c1261ef7900a06d085fb51a0fb565fa76cd182d1c39884aa08c4c1c7e495",
+          "horizon_including_bridge": 5,
+          "rounding": "float forecast; operational quantities floored once",
+          "context_window": 1024,
+          "feature_groups": [],
+          "runtime_seconds": 4.210238879000826
+        },
+        "chronos2+fx": {
+          "id": "chronos2+fx",
+          "target": "P1",
+          "status": "available",
+          "selectable": true,
+          "metrics": {},
+          "reason": null,
+          "forecast": {
+            "2026-11-01": 0.0,
+            "2026-11-02": 219533.796875,
+            "2026-11-03": 219460.234375,
+            "2026-11-04": 219164.859375,
+            "2026-11-05": 219245.71875,
+            "2026-11-06": 219394.96875,
+            "2026-11-07": 0.0
+          },
+          "anchor": 225000.0,
+          "previous_anchor": 232000.0,
+          "training_count": 1024,
+          "training_start": "2022-08-19",
+          "training_end": "2026-10-30",
+          "training_gaps": [
+            "2026-06-03",
+            "2026-07-17"
+          ],
+          "input_hash": "46ee2b38ce2e7f0532a24df776ed78d740279d2842bf891feca64907e43fe694",
+          "horizon_including_bridge": 5,
+          "rounding": "float forecast; operational quantities floored once",
+          "context_window": 1024,
+          "feature_groups": [
+            "fx"
+          ],
+          "runtime_seconds": 0.08363710500088928
+        },
+        "lightgbm": {
+          "id": "lightgbm",
+          "target": "P1",
+          "status": "available",
+          "selectable": true,
+          "metrics": {},
+          "reason": null,
+          "forecast": {
+            "2026-11-01": 0.0,
+            "2026-11-02": 223995.07725719342,
+            "2026-11-03": 224970.71765716045,
+            "2026-11-04": 226103.39907397446,
+            "2026-11-05": 226069.03057278894,
+            "2026-11-06": 226166.26552785013,
+            "2026-11-07": 0.0
+          },
+          "anchor": 225000.0,
+          "previous_anchor": 232000.0,
+          "training_count": 1024,
+          "training_start": "2022-08-19",
+          "training_end": "2026-10-30",
+          "training_gaps": [
+            "2026-06-03",
+            "2026-07-17"
+          ],
+          "input_hash": "4c29c1261ef7900a06d085fb51a0fb565fa76cd182d1c39884aa08c4c1c7e495",
+          "horizon_including_bridge": 5,
+          "rounding": "float forecast; operational quantities floored once",
+          "context_window": 1024,
+          "feature_groups": [],
+          "backend": "lightgbm",
+          "runtime_seconds": 0.18706405800003267
+        },
+        "technical.rsi": {
+          "id": "technical.rsi",
+          "target": "P1",
+          "status": "available",
+          "selectable": true,
+          "metrics": {},
+          "reason": null,
+          "forecast": {
+            "2026-11-01": 0.0,
+            "2026-11-02": 226375.70256285765,
+            "2026-11-03": 227621.025124817,
+            "2026-11-04": 228747.67169250193,
+            "2026-11-05": 229766.4207397648,
+            "2026-11-06": 230687.17352224185,
+            "2026-11-07": 0.0
+          },
+          "anchor": 225000.0,
+          "previous_anchor": 232000.0,
+          "training_count": 1024,
+          "training_start": "2022-08-19",
+          "training_end": "2026-10-30",
+          "training_gaps": [
+            "2026-06-03",
+            "2026-07-17"
+          ],
+          "input_hash": "4c29c1261ef7900a06d085fb51a0fb565fa76cd182d1c39884aa08c4c1c7e495",
+          "horizon_including_bridge": 5,
+          "rounding": "float forecast; operational quantities floored once",
+          "context_window": 1024,
+          "feature_groups": [],
+          "runtime_seconds": 0.008889460999853327
+        },
+        "timesfm": {
+          "id": "timesfm",
+          "target": "P1",
+          "status": "available",
+          "selectable": true,
+          "metrics": {},
+          "reason": null,
+          "forecast": {
+            "2026-11-01": 0.0,
+            "2026-11-02": 224618.265625,
+            "2026-11-03": 223727.5625,
+            "2026-11-04": 223543.71875,
+            "2026-11-05": 223877.28125,
+            "2026-11-06": 223364.5625,
+            "2026-11-07": 0.0
+          },
+          "anchor": 225000.0,
+          "previous_anchor": 232000.0,
+          "training_count": 1024,
+          "training_start": "2022-08-19",
+          "training_end": "2026-10-30",
+          "training_gaps": [
+            "2026-06-03",
+            "2026-07-17"
+          ],
+          "input_hash": "4c29c1261ef7900a06d085fb51a0fb565fa76cd182d1c39884aa08c4c1c7e495",
+          "horizon_including_bridge": 5,
+          "rounding": "float forecast; operational quantities floored once",
+          "context_window": 1024,
+          "feature_groups": [],
+          "runtime_seconds": 2.322246207999342
+        },
+        "timesfm+fx": {
+          "id": "timesfm+fx",
+          "target": "P1",
+          "status": "available",
+          "selectable": true,
+          "metrics": {},
+          "reason": null,
+          "forecast": {
+            "2026-11-01": 0.0,
+            "2026-11-02": 223404.9375,
+            "2026-11-03": 221971.5,
+            "2026-11-04": 221936.625,
+            "2026-11-05": 221033.484375,
+            "2026-11-06": 220652.0,
+            "2026-11-07": 0.0
+          },
+          "anchor": 225000.0,
+          "previous_anchor": 232000.0,
+          "training_count": 1024,
+          "training_start": "2022-08-19",
+          "training_end": "2026-10-30",
+          "training_gaps": [
+            "2026-06-03",
+            "2026-07-17"
+          ],
+          "input_hash": "46ee2b38ce2e7f0532a24df776ed78d740279d2842bf891feca64907e43fe694",
+          "horizon_including_bridge": 5,
+          "rounding": "float forecast; operational quantities floored once",
+          "context_window": 1024,
+          "feature_groups": [
+            "fx"
+          ],
+          "runtime_seconds": 2.885142357999939
+        },
+        "wma3.recursive": {
+          "id": "wma3.recursive",
+          "target": "P1",
+          "status": "available",
+          "selectable": true,
+          "metrics": {},
+          "reason": null,
+          "forecast": {
+            "2026-11-01": 0.0,
+            "2026-11-02": 230166.66666666666,
+            "2026-11-03": 228750.0,
+            "2026-11-04": 228597.22222222222,
+            "2026-11-05": 228909.72222222222,
+            "2026-11-06": 228778.93518518517,
+            "2026-11-07": 0.0
+          },
+          "anchor": 225000.0,
+          "previous_anchor": 232000.0,
+          "training_count": 1024,
+          "training_start": "2022-08-19",
+          "training_end": "2026-10-30",
+          "training_gaps": [
+            "2026-06-03",
+            "2026-07-17"
+          ],
+          "input_hash": "4c29c1261ef7900a06d085fb51a0fb565fa76cd182d1c39884aa08c4c1c7e495",
+          "horizon_including_bridge": 5,
+          "rounding": "float forecast; operational quantities floored once",
+          "context_window": 1024,
+          "feature_groups": [],
+          "runtime_seconds": 0.008455818000584259
+        }
+      },
+      "comparisons": {
+        "lightgbm": {
+          "status": "evaluated",
+          "baseline": "lightgbm",
+          "frozen_retained": "lightgbm",
+          "baseline_metrics": {
+            "n": 3,
+            "MAE": 4776.3464913138305,
+            "RMSE": 4824.475369375648,
+            "WAPE": 2.1362712596260143,
+            "Bias": 1439.731329442778,
+            "direction_accuracy": 33.333333333333336,
+            "status": "evaluated"
+          },
+          "retained_metrics": {
+            "n": 3,
+            "MAE": 4776.3464913138305,
+            "RMSE": 4824.475369375648,
+            "WAPE": 2.1362712596260143,
+            "Bias": 1439.731329442778,
+            "direction_accuracy": 33.333333333333336,
+            "status": "evaluated"
+          },
+          "delta": {
+            "MAE": 0.0,
+            "RMSE": 0.0,
+            "WAPE": 0.0,
+            "Bias": 0.0,
+            "direction_accuracy": 0.0
+          },
+          "MAE_change_percent": 0.0,
+          "worsened": {
+            "MAE": false,
+            "WAPE": false,
+            "absolute_Bias": false,
+            "direction_accuracy": false
+          }
+        },
+        "chronos2": {
+          "status": "evaluated",
+          "baseline": "chronos2",
+          "frozen_retained": "chronos2+fx",
+          "baseline_metrics": {
+            "n": 3,
+            "MAE": 3839.203125,
+            "RMSE": 5044.615389612754,
+            "WAPE": 1.7171240216175923,
+            "Bias": -3293.9947916666665,
+            "direction_accuracy": 66.66666666666667,
+            "status": "evaluated"
+          },
+          "retained_metrics": {
+            "n": 3,
+            "MAE": 4197.036458333333,
+            "RMSE": 5748.294691608309,
+            "WAPE": 1.8771687476705181,
+            "Bias": -4197.036458333333,
+            "direction_accuracy": 66.66666666666667,
+            "status": "evaluated"
+          },
+          "delta": {
+            "MAE": 357.83333333333303,
+            "RMSE": 703.6793019955549,
+            "WAPE": 0.16004472605292586,
+            "Bias": -903.0416666666665,
+            "direction_accuracy": 0.0
+          },
+          "MAE_change_percent": 9.320510576874804,
+          "worsened": {
+            "MAE": true,
+            "WAPE": true,
+            "absolute_Bias": true,
+            "direction_accuracy": false
+          }
+        },
+        "timesfm": {
+          "status": "evaluated",
+          "baseline": "timesfm",
+          "frozen_retained": "timesfm+fx",
+          "baseline_metrics": {
+            "n": 3,
+            "MAE": 3301.0052083333335,
+            "RMSE": 3593.771882417527,
+            "WAPE": 1.4764093365635482,
+            "Bias": 379.8489583333333,
+            "direction_accuracy": 66.66666666666667,
+            "status": "evaluated"
+          },
+          "retained_metrics": {
+            "n": 3,
+            "MAE": 2793.3125,
+            "RMSE": 3536.063749403247,
+            "WAPE": 1.2493384271338055,
+            "Bias": -1145.6458333333333,
+            "direction_accuracy": 66.66666666666667,
+            "status": "evaluated"
+          },
+          "delta": {
+            "MAE": -507.6927083333335,
+            "RMSE": -57.708133014280065,
+            "WAPE": -0.22707090942974273,
+            "Bias": -1525.4947916666665,
+            "direction_accuracy": 0.0
+          },
+          "MAE_change_percent": -15.37994266266747,
+          "worsened": {
+            "MAE": false,
+            "WAPE": false,
+            "absolute_Bias": true,
+            "direction_accuracy": false
+          }
+        },
+        "technical": {
+          "status": "evaluated",
+          "baseline": "technical.rsi",
+          "frozen_retained": "technical.rsi",
+          "baseline_metrics": {
+            "n": 3,
+            "MAE": 5747.664751487096,
+            "RMSE": 6192.945544193594,
+            "WAPE": 2.570703578749353,
+            "Bias": 3998.13312672553,
+            "direction_accuracy": 33.333333333333336,
+            "status": "evaluated"
+          },
+          "retained_metrics": {
+            "n": 3,
+            "MAE": 5747.664751487096,
+            "RMSE": 6192.945544193594,
+            "WAPE": 2.570703578749353,
+            "Bias": 3998.13312672553,
+            "direction_accuracy": 33.333333333333336,
+            "status": "evaluated"
+          },
+          "delta": {
+            "MAE": 0.0,
+            "RMSE": 0.0,
+            "WAPE": 0.0,
+            "Bias": 0.0,
+            "direction_accuracy": 0.0
+          },
+          "MAE_change_percent": 0.0,
+          "worsened": {
+            "MAE": false,
+            "WAPE": false,
+            "absolute_Bias": false,
+            "direction_accuracy": false
+          }
+        },
+        "wma3": {
+          "status": "evaluated",
+          "baseline": "wma3.recursive",
+          "frozen_retained": "wma3.recursive",
+          "baseline_metrics": {
+            "n": 3,
+            "MAE": 5587.962962962959,
+            "RMSE": 6511.8057160151475,
+            "WAPE": 2.499275272290552,
+            "Bias": 5587.962962962959,
+            "direction_accuracy": 33.333333333333336,
+            "status": "evaluated"
+          },
+          "retained_metrics": {
+            "n": 3,
+            "MAE": 5587.962962962959,
+            "RMSE": 6511.8057160151475,
+            "WAPE": 2.499275272290552,
+            "Bias": 5587.962962962959,
+            "direction_accuracy": 33.333333333333336,
+            "status": "evaluated"
+          },
+          "delta": {
+            "MAE": 0.0,
+            "RMSE": 0.0,
+            "WAPE": 0.0,
+            "Bias": 0.0,
+            "direction_accuracy": 0.0
+          },
+          "MAE_change_percent": 0.0,
+          "worsened": {
+            "MAE": false,
+            "WAPE": false,
+            "absolute_Bias": false,
+            "direction_accuracy": false
+          }
+        }
+      },
+      "records": [
+        {
+          "model": "chronos2",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-01",
+          "prediction": 0.0,
+          "actual": 0,
+          "closed_day": true
+        },
+        {
+          "model": "chronos2",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-02",
+          "prediction": 220614.25,
+          "actual": 229000.0,
+          "closed_day": false
+        },
+        {
+          "model": "chronos2",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-03",
+          "prediction": 220317.8125,
+          "actual": 219500.0,
+          "closed_day": false
+        },
+        {
+          "model": "chronos2",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-04",
+          "prediction": 219935.953125,
+          "actual": 222250.0,
+          "closed_day": false
+        },
+        {
+          "model": "chronos2+fx",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-01",
+          "prediction": 0.0,
+          "actual": 0,
+          "closed_day": true
+        },
+        {
+          "model": "chronos2+fx",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-02",
+          "prediction": 219533.796875,
+          "actual": 229000.0,
+          "closed_day": false
+        },
+        {
+          "model": "chronos2+fx",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-03",
+          "prediction": 219460.234375,
+          "actual": 219500.0,
+          "closed_day": false
+        },
+        {
+          "model": "chronos2+fx",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-04",
+          "prediction": 219164.859375,
+          "actual": 222250.0,
+          "closed_day": false
+        },
+        {
+          "model": "lightgbm",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-01",
+          "prediction": 0.0,
+          "actual": 0,
+          "closed_day": true
+        },
+        {
+          "model": "lightgbm",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-02",
+          "prediction": 223995.07725719342,
+          "actual": 229000.0,
+          "closed_day": false
+        },
+        {
+          "model": "lightgbm",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-03",
+          "prediction": 224970.71765716045,
+          "actual": 219500.0,
+          "closed_day": false
+        },
+        {
+          "model": "lightgbm",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-04",
+          "prediction": 226103.39907397446,
+          "actual": 222250.0,
+          "closed_day": false
+        },
+        {
+          "model": "technical.rsi",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-01",
+          "prediction": 0.0,
+          "actual": 0,
+          "closed_day": true
+        },
+        {
+          "model": "technical.rsi",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-02",
+          "prediction": 226375.70256285765,
+          "actual": 229000.0,
+          "closed_day": false
+        },
+        {
+          "model": "technical.rsi",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-03",
+          "prediction": 227621.025124817,
+          "actual": 219500.0,
+          "closed_day": false
+        },
+        {
+          "model": "technical.rsi",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-04",
+          "prediction": 228747.67169250193,
+          "actual": 222250.0,
+          "closed_day": false
+        },
+        {
+          "model": "timesfm",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-01",
+          "prediction": 0.0,
+          "actual": 0,
+          "closed_day": true
+        },
+        {
+          "model": "timesfm",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-02",
+          "prediction": 224618.265625,
+          "actual": 229000.0,
+          "closed_day": false
+        },
+        {
+          "model": "timesfm",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-03",
+          "prediction": 223727.5625,
+          "actual": 219500.0,
+          "closed_day": false
+        },
+        {
+          "model": "timesfm",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-04",
+          "prediction": 223543.71875,
+          "actual": 222250.0,
+          "closed_day": false
+        },
+        {
+          "model": "timesfm+fx",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-01",
+          "prediction": 0.0,
+          "actual": 0,
+          "closed_day": true
+        },
+        {
+          "model": "timesfm+fx",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-02",
+          "prediction": 223404.9375,
+          "actual": 229000.0,
+          "closed_day": false
+        },
+        {
+          "model": "timesfm+fx",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-03",
+          "prediction": 221971.5,
+          "actual": 219500.0,
+          "closed_day": false
+        },
+        {
+          "model": "timesfm+fx",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-04",
+          "prediction": 221936.625,
+          "actual": 222250.0,
+          "closed_day": false
+        },
+        {
+          "model": "wma3.recursive",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-01",
+          "prediction": 0.0,
+          "actual": 0,
+          "closed_day": true
+        },
+        {
+          "model": "wma3.recursive",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-02",
+          "prediction": 230166.66666666666,
+          "actual": 229000.0,
+          "closed_day": false
+        },
+        {
+          "model": "wma3.recursive",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-03",
+          "prediction": 228750.0,
+          "actual": 219500.0,
+          "closed_day": false
+        },
+        {
+          "model": "wma3.recursive",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-04",
+          "prediction": 228597.22222222222,
+          "actual": 222250.0,
+          "closed_day": false
+        }
+      ]
+    },
+    "P2": {
+      "models": {
+        "chronos2": {
+          "n": 4,
+          "MAE": 709.01953125,
+          "RMSE": 740.4094778673295,
+          "WAPE": 0.9165254832955229,
+          "Bias": 379.98828125,
+          "direction_accuracy": 50.0,
+          "status": "evaluated"
+        },
+        "chronos2+calendar": {
+          "n": 4,
+          "MAE": 730.271484375,
+          "RMSE": 759.463447288903,
+          "WAPE": 0.943997161790084,
+          "Bias": 406.607421875,
+          "direction_accuracy": 50.0,
+          "status": "evaluated"
+        },
+        "lightgbm": {
+          "n": 4,
+          "MAE": 658.1478392146128,
+          "RMSE": 708.2616730352663,
+          "WAPE": 0.8507653736316971,
+          "Bias": 204.09374556984767,
+          "direction_accuracy": 50.0,
+          "status": "evaluated"
+        },
+        "lightgbm+calendar,funding": {
+          "n": 4,
+          "MAE": 536.4419008020595,
+          "RMSE": 636.365827724732,
+          "WAPE": 0.6934402378532172,
+          "Bias": 23.34810194759848,
+          "direction_accuracy": 75.0,
+          "status": "evaluated"
+        },
+        "technical.trend": {
+          "n": 4,
+          "MAE": 767.2671946408518,
+          "RMSE": 915.6605911148297,
+          "WAPE": 0.9918202607835519,
+          "Bias": -767.2671946408518,
+          "direction_accuracy": 50.0,
+          "status": "evaluated"
+        },
+        "timesfm": {
+          "n": 4,
+          "MAE": 664.72265625,
+          "RMSE": 799.3017700725511,
+          "WAPE": 0.8592644164582243,
+          "Bias": -629.41796875,
+          "direction_accuracy": 50.0,
+          "status": "evaluated"
+        },
+        "wma3.recursive": {
+          "n": 4,
+          "MAE": 772.3729745370329,
+          "RMSE": 821.5554208857205,
+          "WAPE": 0.9984203291606498,
+          "Bias": 532.1646412036971,
+          "direction_accuracy": 50.0,
+          "status": "evaluated"
+        }
+      },
+      "predictions": {
+        "chronos2": {
+          "id": "chronos2",
+          "target": "P2",
+          "status": "available",
+          "selectable": true,
+          "metrics": {},
+          "reason": null,
+          "forecast": {
+            "2026-11-01": 77681.9375,
+            "2026-11-02": 77728.1171875,
+            "2026-11-03": 77802.890625,
+            "2026-11-04": 77745.0078125,
+            "2026-11-05": 77714.421875,
+            "2026-11-06": 77715.0,
+            "2026-11-07": 77683.9765625
+          },
+          "anchor": 77320.0,
+          "previous_anchor": 77936.0,
+          "training_count": 1024,
+          "training_start": "2024-01-11",
+          "training_end": "2026-10-30",
+          "training_gaps": [],
+          "input_hash": "116cba45c94e53849b19e329f8b15f3fd47ef7b1ad51ae6017560ac16b74678c",
+          "horizon_including_bridge": 8,
+          "rounding": "float forecast; operational quantities floored once",
+          "context_window": 1024,
+          "feature_groups": [],
+          "runtime_seconds": 0.046907944000849966
+        },
+        "chronos2+calendar": {
+          "id": "chronos2+calendar",
+          "target": "P2",
+          "status": "available",
+          "selectable": true,
+          "metrics": {},
+          "reason": null,
+          "forecast": {
+            "2026-11-01": 77692.671875,
+            "2026-11-02": 77767.5234375,
+            "2026-11-03": 77852.4609375,
+            "2026-11-04": 77751.7734375,
+            "2026-11-05": 77635.09375,
+            "2026-11-06": 77631.484375,
+            "2026-11-07": 77675.3203125
+          },
+          "anchor": 77320.0,
+          "previous_anchor": 77936.0,
+          "training_count": 1024,
+          "training_start": "2024-01-11",
+          "training_end": "2026-10-30",
+          "training_gaps": [],
+          "input_hash": "29c730114198d50b1b515bc4dc58b304010fa7cc8b0126b65aef67fe05cdd7e8",
+          "horizon_including_bridge": 8,
+          "rounding": "float forecast; operational quantities floored once",
+          "context_window": 1024,
+          "feature_groups": [
+            "calendar"
+          ],
+          "runtime_seconds": 0.09111248299996078
+        },
+        "lightgbm": {
+          "id": "lightgbm",
+          "target": "P2",
+          "status": "available",
+          "selectable": true,
+          "metrics": {},
+          "reason": null,
+          "forecast": {
+            "2026-11-01": 77431.89181271047,
+            "2026-11-02": 77487.89842502684,
+            "2026-11-03": 77639.21408784475,
+            "2026-11-04": 77695.37065669733,
+            "2026-11-05": 77584.7904391354,
+            "2026-11-06": 77597.95032189807,
+            "2026-11-07": 77555.60089787666
+          },
+          "anchor": 77320.0,
+          "previous_anchor": 77936.0,
+          "training_count": 1024,
+          "training_start": "2024-01-11",
+          "training_end": "2026-10-30",
+          "training_gaps": [],
+          "input_hash": "116cba45c94e53849b19e329f8b15f3fd47ef7b1ad51ae6017560ac16b74678c",
+          "horizon_including_bridge": 8,
+          "rounding": "float forecast; operational quantities floored once",
+          "context_window": 1024,
+          "feature_groups": [],
+          "backend": "lightgbm",
+          "runtime_seconds": 0.182242746999691
+        },
+        "lightgbm+calendar,funding": {
+          "id": "lightgbm+calendar,funding",
+          "target": "P2",
+          "status": "available",
+          "selectable": true,
+          "metrics": {},
+          "reason": null,
+          "forecast": {
+            "2026-11-01": 77344.63563468236,
+            "2026-11-02": 77315.18285120188,
+            "2026-11-03": 77386.17676760872,
+            "2026-11-04": 77485.39715429743,
+            "2026-11-05": 77348.57519245395,
+            "2026-11-06": 77211.99482773624,
+            "2026-11-07": 77136.94225094945
+          },
+          "anchor": 77320.0,
+          "previous_anchor": 77936.0,
+          "training_count": 1024,
+          "training_start": "2024-01-11",
+          "training_end": "2026-10-30",
+          "training_gaps": [],
+          "input_hash": "8061c1e10ac54697087c960d4490b8efc0f166cbc26d4bde37ccb618416332e9",
+          "horizon_including_bridge": 8,
+          "rounding": "float forecast; operational quantities floored once",
+          "context_window": 1024,
+          "feature_groups": [
+            "calendar",
+            "funding"
+          ],
+          "backend": "lightgbm",
+          "runtime_seconds": 0.21725615300056234
+        },
+        "technical.trend": {
+          "id": "technical.trend",
+          "target": "P2",
+          "status": "available",
+          "selectable": true,
+          "metrics": {},
+          "reason": null,
+          "forecast": {
+            "2026-11-01": 76863.58793162029,
+            "2026-11-02": 76669.83229198847,
+            "2026-11-03": 76495.86984535225,
+            "2026-11-04": 76339.64115247558,
+            "2026-11-05": 76199.30815083536,
+            "2026-11-06": 76073.2290273894,
+            "2026-11-07": 75959.9361877661
+          },
+          "anchor": 77320.0,
+          "previous_anchor": 77936.0,
+          "training_count": 1024,
+          "training_start": "2024-01-11",
+          "training_end": "2026-10-30",
+          "training_gaps": [],
+          "input_hash": "116cba45c94e53849b19e329f8b15f3fd47ef7b1ad51ae6017560ac16b74678c",
+          "horizon_including_bridge": 8,
+          "rounding": "float forecast; operational quantities floored once",
+          "context_window": 1024,
+          "feature_groups": [],
+          "runtime_seconds": 0.009610156001144787
+        },
+        "timesfm": {
+          "id": "timesfm",
+          "target": "P2",
+          "status": "available",
+          "selectable": true,
+          "metrics": {},
+          "reason": null,
+          "forecast": {
+            "2026-11-01": 77075.3125,
+            "2026-11-02": 76852.609375,
+            "2026-11-03": 76561.34375,
+            "2026-11-04": 76431.0625,
+            "2026-11-05": 76525.4609375,
+            "2026-11-06": 76328.09375,
+            "2026-11-07": 76259.328125
+          },
+          "anchor": 77320.0,
+          "previous_anchor": 77936.0,
+          "training_count": 1024,
+          "training_start": "2024-01-11",
+          "training_end": "2026-10-30",
+          "training_gaps": [],
+          "input_hash": "116cba45c94e53849b19e329f8b15f3fd47ef7b1ad51ae6017560ac16b74678c",
+          "horizon_including_bridge": 8,
+          "rounding": "float forecast; operational quantities floored once",
+          "context_window": 1024,
+          "feature_groups": [],
+          "runtime_seconds": 0.18810274200041022
+        },
+        "wma3.recursive": {
+          "id": "wma3.recursive",
+          "target": "P2",
+          "status": "available",
+          "selectable": true,
+          "metrics": {},
+          "reason": null,
+          "forecast": {
+            "2026-11-01": 77859.58333333333,
+            "2026-11-02": 77881.06944444444,
+            "2026-11-03": 77926.03472222222,
+            "2026-11-04": 77899.9710648148,
+            "2026-11-05": 77905.50868055555,
+            "2026-11-06": 77907.0838155864,
+            "2026-11-07": 77905.3733121142
+          },
+          "anchor": 77320.0,
+          "previous_anchor": 77936.0,
+          "training_count": 1024,
+          "training_start": "2024-01-11",
+          "training_end": "2026-10-30",
+          "training_gaps": [],
+          "input_hash": "116cba45c94e53849b19e329f8b15f3fd47ef7b1ad51ae6017560ac16b74678c",
+          "horizon_including_bridge": 8,
+          "rounding": "float forecast; operational quantities floored once",
+          "context_window": 1024,
+          "feature_groups": [],
+          "runtime_seconds": 0.009352634999231668
+        }
+      },
+      "comparisons": {
+        "lightgbm": {
+          "status": "evaluated",
+          "baseline": "lightgbm",
+          "frozen_retained": "lightgbm+calendar,funding",
+          "baseline_metrics": {
+            "n": 4,
+            "MAE": 658.1478392146128,
+            "RMSE": 708.2616730352663,
+            "WAPE": 0.8507653736316971,
+            "Bias": 204.09374556984767,
+            "direction_accuracy": 50.0,
+            "status": "evaluated"
+          },
+          "retained_metrics": {
+            "n": 4,
+            "MAE": 536.4419008020595,
+            "RMSE": 636.365827724732,
+            "WAPE": 0.6934402378532172,
+            "Bias": 23.34810194759848,
+            "direction_accuracy": 75.0,
+            "status": "evaluated"
+          },
+          "delta": {
+            "MAE": -121.70593841255322,
+            "RMSE": -71.89584531053436,
+            "WAPE": -0.15732513577847995,
+            "Bias": -180.7456436222492,
+            "direction_accuracy": 25.0
+          },
+          "MAE_change_percent": -18.492188405235595,
+          "worsened": {
+            "MAE": false,
+            "WAPE": false,
+            "absolute_Bias": false,
+            "direction_accuracy": false
+          }
+        },
+        "chronos2": {
+          "status": "evaluated",
+          "baseline": "chronos2",
+          "frozen_retained": "chronos2+calendar",
+          "baseline_metrics": {
+            "n": 4,
+            "MAE": 709.01953125,
+            "RMSE": 740.4094778673295,
+            "WAPE": 0.9165254832955229,
+            "Bias": 379.98828125,
+            "direction_accuracy": 50.0,
+            "status": "evaluated"
+          },
+          "retained_metrics": {
+            "n": 4,
+            "MAE": 730.271484375,
+            "RMSE": 759.463447288903,
+            "WAPE": 0.943997161790084,
+            "Bias": 406.607421875,
+            "direction_accuracy": 50.0,
+            "status": "evaluated"
+          },
+          "delta": {
+            "MAE": 21.251953125,
+            "RMSE": 19.05396942157347,
+            "WAPE": 0.027471678494561114,
+            "Bias": 26.619140625,
+            "direction_accuracy": 0.0
+          },
+          "MAE_change_percent": 2.997372031138952,
+          "worsened": {
+            "MAE": true,
+            "WAPE": true,
+            "absolute_Bias": true,
+            "direction_accuracy": false
+          }
+        },
+        "timesfm": {
+          "status": "evaluated",
+          "baseline": "timesfm",
+          "frozen_retained": "timesfm",
+          "baseline_metrics": {
+            "n": 4,
+            "MAE": 664.72265625,
+            "RMSE": 799.3017700725511,
+            "WAPE": 0.8592644164582243,
+            "Bias": -629.41796875,
+            "direction_accuracy": 50.0,
+            "status": "evaluated"
+          },
+          "retained_metrics": {
+            "n": 4,
+            "MAE": 664.72265625,
+            "RMSE": 799.3017700725511,
+            "WAPE": 0.8592644164582243,
+            "Bias": -629.41796875,
+            "direction_accuracy": 50.0,
+            "status": "evaluated"
+          },
+          "delta": {
+            "MAE": 0.0,
+            "RMSE": 0.0,
+            "WAPE": 0.0,
+            "Bias": 0.0,
+            "direction_accuracy": 0.0
+          },
+          "MAE_change_percent": 0.0,
+          "worsened": {
+            "MAE": false,
+            "WAPE": false,
+            "absolute_Bias": false,
+            "direction_accuracy": false
+          }
+        },
+        "technical": {
+          "status": "evaluated",
+          "baseline": "technical.trend",
+          "frozen_retained": "technical.trend",
+          "baseline_metrics": {
+            "n": 4,
+            "MAE": 767.2671946408518,
+            "RMSE": 915.6605911148297,
+            "WAPE": 0.9918202607835519,
+            "Bias": -767.2671946408518,
+            "direction_accuracy": 50.0,
+            "status": "evaluated"
+          },
+          "retained_metrics": {
+            "n": 4,
+            "MAE": 767.2671946408518,
+            "RMSE": 915.6605911148297,
+            "WAPE": 0.9918202607835519,
+            "Bias": -767.2671946408518,
+            "direction_accuracy": 50.0,
+            "status": "evaluated"
+          },
+          "delta": {
+            "MAE": 0.0,
+            "RMSE": 0.0,
+            "WAPE": 0.0,
+            "Bias": 0.0,
+            "direction_accuracy": 0.0
+          },
+          "MAE_change_percent": 0.0,
+          "worsened": {
+            "MAE": false,
+            "WAPE": false,
+            "absolute_Bias": false,
+            "direction_accuracy": false
+          }
+        },
+        "wma3": {
+          "status": "evaluated",
+          "baseline": "wma3.recursive",
+          "frozen_retained": "wma3.recursive",
+          "baseline_metrics": {
+            "n": 4,
+            "MAE": 772.3729745370329,
+            "RMSE": 821.5554208857205,
+            "WAPE": 0.9984203291606498,
+            "Bias": 532.1646412036971,
+            "direction_accuracy": 50.0,
+            "status": "evaluated"
+          },
+          "retained_metrics": {
+            "n": 4,
+            "MAE": 772.3729745370329,
+            "RMSE": 821.5554208857205,
+            "WAPE": 0.9984203291606498,
+            "Bias": 532.1646412036971,
+            "direction_accuracy": 50.0,
+            "status": "evaluated"
+          },
+          "delta": {
+            "MAE": 0.0,
+            "RMSE": 0.0,
+            "WAPE": 0.0,
+            "Bias": 0.0,
+            "direction_accuracy": 0.0
+          },
+          "MAE_change_percent": 0.0,
+          "worsened": {
+            "MAE": false,
+            "WAPE": false,
+            "absolute_Bias": false,
+            "direction_accuracy": false
+          }
+        }
+      },
+      "records": [
+        {
+          "model": "chronos2",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-01",
+          "prediction": 77681.9375,
+          "actual": 78340,
+          "closed_day": false
+        },
+        {
+          "model": "chronos2",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-02",
+          "prediction": 77728.1171875,
+          "actual": 76782,
+          "closed_day": false
+        },
+        {
+          "model": "chronos2",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-03",
+          "prediction": 77802.890625,
+          "actual": 77417,
+          "closed_day": false
+        },
+        {
+          "model": "chronos2",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-04",
+          "prediction": 77745.0078125,
+          "actual": 76899,
+          "closed_day": false
+        },
+        {
+          "model": "chronos2+calendar",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-01",
+          "prediction": 77692.671875,
+          "actual": 78340,
+          "closed_day": false
+        },
+        {
+          "model": "chronos2+calendar",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-02",
+          "prediction": 77767.5234375,
+          "actual": 76782,
+          "closed_day": false
+        },
+        {
+          "model": "chronos2+calendar",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-03",
+          "prediction": 77852.4609375,
+          "actual": 77417,
+          "closed_day": false
+        },
+        {
+          "model": "chronos2+calendar",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-04",
+          "prediction": 77751.7734375,
+          "actual": 76899,
+          "closed_day": false
+        },
+        {
+          "model": "lightgbm",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-01",
+          "prediction": 77431.89181271047,
+          "actual": 78340,
+          "closed_day": false
+        },
+        {
+          "model": "lightgbm",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-02",
+          "prediction": 77487.89842502684,
+          "actual": 76782,
+          "closed_day": false
+        },
+        {
+          "model": "lightgbm",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-03",
+          "prediction": 77639.21408784475,
+          "actual": 77417,
+          "closed_day": false
+        },
+        {
+          "model": "lightgbm",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-04",
+          "prediction": 77695.37065669733,
+          "actual": 76899,
+          "closed_day": false
+        },
+        {
+          "model": "lightgbm+calendar,funding",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-01",
+          "prediction": 77344.63563468236,
+          "actual": 78340,
+          "closed_day": false
+        },
+        {
+          "model": "lightgbm+calendar,funding",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-02",
+          "prediction": 77315.18285120188,
+          "actual": 76782,
+          "closed_day": false
+        },
+        {
+          "model": "lightgbm+calendar,funding",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-03",
+          "prediction": 77386.17676760872,
+          "actual": 77417,
+          "closed_day": false
+        },
+        {
+          "model": "lightgbm+calendar,funding",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-04",
+          "prediction": 77485.39715429743,
+          "actual": 76899,
+          "closed_day": false
+        },
+        {
+          "model": "technical.trend",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-01",
+          "prediction": 76863.58793162029,
+          "actual": 78340,
+          "closed_day": false
+        },
+        {
+          "model": "technical.trend",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-02",
+          "prediction": 76669.83229198847,
+          "actual": 76782,
+          "closed_day": false
+        },
+        {
+          "model": "technical.trend",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-03",
+          "prediction": 76495.86984535225,
+          "actual": 77417,
+          "closed_day": false
+        },
+        {
+          "model": "technical.trend",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-04",
+          "prediction": 76339.64115247558,
+          "actual": 76899,
+          "closed_day": false
+        },
+        {
+          "model": "timesfm",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-01",
+          "prediction": 77075.3125,
+          "actual": 78340,
+          "closed_day": false
+        },
+        {
+          "model": "timesfm",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-02",
+          "prediction": 76852.609375,
+          "actual": 76782,
+          "closed_day": false
+        },
+        {
+          "model": "timesfm",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-03",
+          "prediction": 76561.34375,
+          "actual": 77417,
+          "closed_day": false
+        },
+        {
+          "model": "timesfm",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-04",
+          "prediction": 76431.0625,
+          "actual": 76899,
+          "closed_day": false
+        },
+        {
+          "model": "wma3.recursive",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-01",
+          "prediction": 77859.58333333333,
+          "actual": 78340,
+          "closed_day": false
+        },
+        {
+          "model": "wma3.recursive",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-02",
+          "prediction": 77881.06944444444,
+          "actual": 76782,
+          "closed_day": false
+        },
+        {
+          "model": "wma3.recursive",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-03",
+          "prediction": 77926.03472222222,
+          "actual": 77417,
+          "closed_day": false
+        },
+        {
+          "model": "wma3.recursive",
+          "origin": "2026-10-31",
+          "as_of": "2026-10-31T23:59:00+09:00",
+          "target": "2026-11-04",
+          "prediction": 77899.9710648148,
+          "actual": 76899,
+          "closed_day": false
+        }
+      ]
+    }
+  },
+  "independence_scope": "not used for previous candidate scoring; retrospective existing CSV, not a prospective blind dataset",
+  "historical_information_availability_certified": false,
+  "recovery": {
+    "original_report_sha256": "72128eafd2ffde504d5f91a1514ca12711ed96c441472950d351da0267ec177e",
+    "original_report_recovered": false,
+    "no_model_or_variable_reselection": true,
+    "scope": "rerun existing fixed 12-week protocol to rebuild lost operational scores/residuals; not a new improvement claim"
+  }
+}
