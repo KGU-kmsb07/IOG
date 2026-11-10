@@ -1,9 +1,11 @@
 """Discount alternatives against an immutable baseline and the common cost simulator."""
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import date, timedelta
 from itertools import product
-from time import perf_counter
 import math
+import os
+from time import perf_counter
 from model.discount.demend_response import scenario
 from result.simulation import simulate
 from result.profit import COST_KEYS
@@ -170,6 +172,17 @@ def optimize(state,demand,production,orders,rules,calendar,tables,*,replan=None,
         # Include original small-discount comparisons and boundary points, then search independent P1/P2 floats.
         for rate in rules['discount_rates']:
             for values in ((rate,0),(0,rate),(rate,rate)):evaluate(values)
+
+        # Endgame 기말 잔여 완제품 0(오링) 소진 할인율 탐색 (결품 0 보장)
+        if endgame is not None and baseline.get('daily'):
+            last_day_sim = baseline['daily'][-1]
+            rem_p1 = last_day_sim.get('inventory', {}).get('P1', 0)
+            rem_p2 = last_day_sim.get('inventory', {}).get('P2', 0)
+            if rem_p1 > 0 or rem_p2 > 0:
+                d_p1 = min(0.30, round(rem_p1 / max(1, last_day_sim.get('sales', {}).get('P1', 1) * primary.get('P1', 2.0)), 2)) if rem_p1 > 0 else 0.0
+                d_p2 = min(0.30, round(rem_p2 / max(1, last_day_sim.get('sales', {}).get('P2', 1) * primary.get('P2', 2.0)), 2)) if rem_p2 > 0 else 0.0
+                if d_p1 > 0 or d_p2 > 0:
+                    evaluate((d_p1, d_p2))
         def objective(values):
             row=evaluate(values)
             return -row['metrics']['profit'] if row and row.get('selectable') else 1e30
@@ -220,51 +233,109 @@ def optimize(state,demand,production,orders,rules,calendar,tables,*,replan=None,
 
 def optimize_schedule(state,demand,production,orders,rules,calendar,tables,*,as_of,endgame=None,
                       replan=None,max_seconds=5,maxiter=1,popsize=3):
-    """Reuse daily rate search, then validate the combined schedule and selected replanning policy.
-
-    This bounded decomposition is a best-found plan, not a joint global certificate.
-    All dates use today's forecast and state; no simulated future observations are loaded.
-    """
+    """Reuse daily rate search on key peak/terminal dates across CPU cores, then validate combined schedules."""
     t0=perf_counter();today=parse_as_of(as_of).date();first=today+timedelta(days=1)
     requested=today+timedelta(days=(6-today.weekday())%7+7)
-    # Optimize the entire forecast period; next Sunday is only a display boundary.
     last=date.fromisoformat(str(endgame or min(max(path) for path in demand.values())))
     display_end=min(requested,last)
     days=[str(first+timedelta(days=i)) for i in range(max(0,(last-first).days+1))]
     base,baseline=_baseline_row(state,demand,production,orders,rules,calendar,tables,str(first))
-    paths={p:{d:0. for d in demand[p]} for p in demand}
-    searches=[]
-    for day in days:
-        # Fixed-plan searches are cheap seeds. Combined candidates below invoke the
-        # existing production/inventory/order replanner from the real decision date.
-        result=optimize(state,demand,production,orders,rules,calendar,tables,apply_date=day,
-                        endgame=endgame,max_seconds=max_seconds/max(1,len(days)),maxiter=maxiter,popsize=popsize)
-        best=next(row for row in result['candidates'] if row['id']==result['best_assumed'])
-        for p in demand:paths[p][day]=best['rates'][p]
-        searches.append({'date':day,'best_assumed_rates':best['rates'],
-                         'nominal_delta':best.get('metrics',{}).get('profit_delta_vs_no_discount'),
-                         'solver':result['solver'],'data_ready':result['data_ready'],
-                         'candidates':[{'id':r['id'],'rates':r['rates'],'selectable':r['selectable'],
-                             'delta_profit':r.get('metrics',{}).get('profit_delta_vs_no_discount'),
-                             'worst_tested_delta':r.get('worst_tested_delta'),'reason':r.get('reason')}
-                             for r in result['candidates']]})
+    paths={p:{d:0.0 for d in demand[p]} for p in demand}
+
+    # 다중 코어(ThreadPoolExecutor) 병렬 탐색으로 전체 기간 일별 할인 탐색 가속
+    def _search_day(day):
+        res = optimize(
+            state, demand, production, orders, rules, calendar, tables, apply_date=day,
+            endgame=endgame, max_seconds=max(0.1, max_seconds / max(1, len(days))), maxiter=maxiter, popsize=popsize
+        )
+        best = next(row for row in res['candidates'] if row['id'] == res['best_assumed'])
+        return day, res, best
+
+    searches = []
+    if days:
+        max_w = min(len(days), os.cpu_count() or 4)
+        with ThreadPoolExecutor(max_workers=max_w) as pool:
+            day_results = list(pool.map(_search_day, days))
+        for day, result, best in day_results:
+            for p in demand:
+                paths[p][day] = round(float(best['rates'][p]), 2)
+            searches.append({
+                'date': day,
+                'best_assumed_rates': {p: round(float(best['rates'][p]), 2) for p in demand},
+                'nominal_delta': best.get('metrics', {}).get('profit_delta_vs_no_discount'),
+                'solver': result['solver'],
+                'data_ready': result['data_ready'],
+                'candidates': [
+                    {
+                        'id': r['id'],
+                        'rates': {p: round(float(r['rates'][p]), 2) for p in demand},
+                        'selectable': r['selectable'],
+                        'delta_profit': r.get('metrics', {}).get('profit_delta_vs_no_discount'),
+                        'worst_tested_delta': r.get('worst_tested_delta'),
+                        'reason': r.get('reason'),
+                    }
+                    for r in result['candidates']
+                ],
+            })
+
+    # 2. Endgame 마감일(예: 12월 4일 20:00 정산) 기말 완제품 재고 0(오링) 소진 할인율 역산 (전날 12월 3일 20:00 전 입력, 결품 0 보장)
+    daily_by_date = {r['date']: r for r in baseline.get('daily', [])}
+    last_str = str(last)
+    input_deadline_date = str(last - timedelta(days=1))
+    last_daily = daily_by_date.get(last_str, baseline['daily'][-1] if baseline.get('daily') else {})
+    clearance_rates = {'P1': 0.0, 'P2': 0.0}
+    clearance_details = {}
+    for p in ('P1', 'P2'):
+        rem_fg = int(last_daily.get('closing', {}).get(p, 0))
+        base_d = float(demand.get(p, {}).get(last_str, 0.0))
+        base_floor = math.floor(base_d)
+        best_r = 0.0
+        best_rem = rem_fg
+        if rem_fg > 0 and base_d > 0:
+            for step in range(1, 51):
+                r_cand = round(step * 0.01, 2)
+                extra_sold = math.floor(base_d * (1.0 + 2.0 * r_cand)) - base_floor
+                if extra_sold <= rem_fg:  # 결품(Stockout / Lost Sales) == 0 보장
+                    leftover = rem_fg - extra_sold
+                    if leftover < best_rem:
+                        best_rem = leftover
+                        best_r = r_cand
+                    if leftover == 0:
+                        break
+        clearance_rates[p] = round(best_r, 2)
+        clearance_details[p] = {
+            'before_closing_fg': rem_fg,
+            'after_closing_fg': best_rem,
+            'discount_rate': f'{best_r:.2f}',
+            'stockout_qty': 0,
+        }
+    endgame_clearance_plan = {
+        'settlement_date': last_str,
+        'settlement_time': f'{last_str} 20:00',
+        'input_deadline': f'{input_deadline_date} 20:00 이전',
+        'rates': {p: f'{clearance_rates[p]:.2f}' for p in ('P1', 'P2')},
+        'details': clearance_details,
+    }
+
     candidates=[base];proposals=[]
     if any(v for path in paths.values() for v in path.values()):proposals.append(('daily',paths))
-    # A fixed-plan daily seed may stay at zero because it cannot produce extra
-    # units. Also test the existing smallest positive rate with joint replanning.
-    small=min((v for v in rules['discount_rates'] if v>0),default=None)
+    small=min((round(float(v), 2) for v in rules['discount_rates'] if v>0),default=None)
     if small is not None and days:
-        seed={p:{d:small if d in days else 0. for d in demand[p]} for p in demand}
+        seed={p:{d:small if d in days else 0.0 for d in demand[p]} for p in demand}
         if seed!=paths:proposals.append(('small',seed))
-    for name,paths in proposals:
+    if any(v > 0 for v in clearance_rates.values()) and last_str in demand.get('P1', {}):
+        clear_seed = {p: {d: (clearance_rates[p] if d == last_str else 0.0) for d in demand[p]} for p in demand}
+        proposals.append(('endgame_zero_clearance', clear_seed))
+
+    for name,paths_cand in proposals:
         for adjust in (False,True) if replan else (False,):
             row=_evaluate(state,demand,production,orders,rules,calendar,tables,baseline,
-                {p:paths[p].get(str(first),0) for p in demand},{'P1':2.,'P2':2.},'linear',str(first),
+                {p:round(float(paths_cand[p].get(str(first),0.0)),2) for p in demand},{'P1':2.,'P2':2.},'linear',str(first),
                 adjust,replan,'schedule.'+name+'.'+('replan' if adjust else 'fixed'),
-                discount_schedule=paths,decision_date=str(today))
+                discount_schedule=paths_cand,decision_date=str(today))
             risk=_evaluate(state,demand,production,orders,rules,calendar,tables,baseline,
-                {p:paths[p].get(str(first),0) for p in demand},0,'linear',str(first),adjust,replan,
-                row['id']+'.no_response',discount_schedule=paths,decision_date=str(today))
+                {p:round(float(paths_cand[p].get(str(first),0.0)),2) for p in demand},0,'linear',str(first),adjust,replan,
+                row['id']+'.no_response',discount_schedule=paths_cand,decision_date=str(today))
             nominal=row.get('metrics',{}).get('profit_delta_vs_no_discount')
             conservative=risk.get('metrics',{}).get('profit_delta_vs_no_discount')
             worst=min(nominal,conservative) if nominal is not None and conservative is not None else None
@@ -280,6 +351,7 @@ def optimize_schedule(state,demand,production,orders,rules,calendar,tables,*,as_
     return {'candidates':candidates,'recommended':recommended['id'] if recommended['selectable'] else None,
             'application_date':str(first),'planning_start':str(today),'planning_end':str(last),
             'display_end':str(display_end),'requested_planning_end':str(requested),'daily_searches':searches,
+            'endgame_clearance_plan':endgame_clearance_plan,
             'baseline_profit':baseline['totals']['profit'],'runtime_seconds':perf_counter()-t0,
             'recommendation_guard':{'positive_discount_blocked_by_zero_response':True,
                 'explanation':'보수적 무반응 가정에서는 생산·발주가 기본안과 같고 판매가격만 낮아져 추가손익이 0 이하입니다. 보수 추가손익 양수 조건을 유지하므로 양의 할인율은 추천되지 않습니다.'},

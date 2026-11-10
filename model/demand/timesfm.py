@@ -46,7 +46,7 @@ def predict(values: list[float], horizon: int, checkpoint: Optional[str] = None,
         if covariates:
             dynamic = {k:[list(v[-1024:])+list(covariates['future'][k])] for k,v in covariates['past'].items()}
             point, _ = model.forecast_with_covariates(inputs=inputs,dynamic_numerical_covariates=dynamic,
-                xreg_mode='xreg + timesfm',ridge=1.0,force_on_cpu=True)
+                xreg_mode='xreg + timesfm',ridge=1.0,force_on_cpu=(device != "cuda"))
         else:
             point, _ = model.forecast(horizon=horizon, inputs=inputs)
         return [float(x) for x in point[0][:horizon].tolist()]

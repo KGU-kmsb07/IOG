@@ -370,6 +370,12 @@ def game_integer(value):
     return int(value)
 
 
+def game_signed_integer(value):
+    if not isinstance(value, str) or not re.fullmatch(r'-?\d+', value):
+        raise ValueError(f'게임 정수 필요: {value!r}')
+    return int(value)
+
+
 def game_orders(document, *, pending_only=False):
     orders = []
     for i, row in enumerate(game_rows(document, 'MATERIAL_ORDERS')):

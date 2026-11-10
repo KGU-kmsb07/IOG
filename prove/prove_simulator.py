@@ -118,7 +118,7 @@ def validate_game_status(document, rules, calendar=None, tables=None):
     from copy import deepcopy
     from datetime import date, timedelta
     from decimal import Decimal, ROUND_HALF_UP
-    from prove.prove_validator import game_rows, game_integer, game_orders, game_state
+    from prove.prove_validator import game_rows, game_integer, game_signed_integer, game_orders, game_state
     from result.profit import production_cost
     from settings.time import MarketCalendar, date_range
     observed_ledger, facts = game_ledger(document)
@@ -247,8 +247,8 @@ def validate_game_status(document, rules, calendar=None, tables=None):
     for key, field, raw in [('total_revenue','revenue',sum(game_integer(r['revenue']) for r in raw_entries)),
                             ('total_expense','total_cost',sum(game_integer(r['expense']) for r in raw_entries)),
                             ('net_profit','profit',sum(game_integer(r['revenue'])-game_integer(r['expense']) for r in raw_entries))]:
-        check('ledger_summary_'+key, game_integer(summary[key]), raw)
-        check('simulation_summary_'+key, game_integer(summary[key]), sim['totals'][field])
+        check('ledger_summary_'+key, game_signed_integer(summary[key]), raw)
+        check('simulation_summary_'+key, game_signed_integer(summary[key]), sim['totals'][field])
     check('profit_margin_pct', float(summary['profit_margin_pct']), round2(sim['totals']['profit']/sim['totals']['revenue']*100))
     demand_metrics = []
     for row in game_rows(document, 'DEMAND_METRICS'):

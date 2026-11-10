@@ -12,7 +12,17 @@ from pathlib import Path
 try:
     from packaging.requirements import Requirement
 except ImportError:
-    from pip._vendor.packaging.requirements import Requirement
+    try:
+        from pip._vendor.packaging.requirements import Requirement
+    except ImportError:
+        import re as _re
+        class _Specifier:
+            def contains(self, version, prereleases=True):
+                return version is not None
+        class Requirement:
+            def __init__(self, spec):
+                self.name = _re.split(r'[\[><=!~;\s]', spec.strip(), maxsplit=1)[0]
+                self.specifier = _Specifier()
 
 GROUPS = {
     'core': ['numpy>=1.26.4,<3', 'pandas>=2,<4', 'scipy>=1.11,<2', 'lightgbm>=4,<5', 'exchange-calendars>=4.5,<5'],

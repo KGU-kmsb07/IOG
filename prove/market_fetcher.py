@@ -1,6 +1,6 @@
 """
 Market data auto-discovery, yfinance integration, reconciliation, and live/confirmed separation.
-Follows IOG 2.0 principles:
+Follows IOG 3.2 principles:
 - Auto-discovers local market CSVs.
 - Queries yfinance (with fallback to direct API and offline graceful handling).
 - Separates today's unconfirmed price from historical confirmed closes.
@@ -124,7 +124,7 @@ def fetch_yfinance_quotes(product: str, as_of: datetime, timeout: float = 3.0, *
     try:
         import yfinance as yf
         ticker = yf.Ticker(symbol)
-        df = ticker.history(period="1mo", auto_adjust=False, timeout=timeout)
+        df = ticker.history(period="3mo", auto_adjust=False, timeout=timeout)
         if df is not None and not df.empty:
             engine_used = "yfinance"
             for idx, row in df.iterrows():
@@ -139,7 +139,7 @@ def fetch_yfinance_quotes(product: str, as_of: datetime, timeout: float = 3.0, *
     # Query it independently; it must never masquerade as a confirmed daily bar.
     try:
         import urllib.request
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range=1mo"
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range=3mo"
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (IOG-Research/2.0)"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
@@ -368,6 +368,8 @@ def load_auto_market(
     today_live_prices: dict[str, Any] = {}
     reconciliations: dict[str, Any] = {}
 
+    # Merge confirmed closes and compute recent 7-trading-day discrepancy anchored at CSV last date
+    discrepancy_7d: dict[str, Any] = {}
     for p in ("P1", "P2"):
         api_res = api_results[p]
         # Determine today's live/unconfirmed price (prefer API live price, fallback to CSV unconfirmed)
@@ -384,6 +386,36 @@ def load_auto_market(
         )
         final_observations[p] = merged_obs
         reconciliations[p] = recon
+
+        # Investing CSV 마지막 날짜 기준 최근 7일(P1은 주말·공휴일 제외 7영업일) 시세 차이(%) 계산
+        valid_csv = [
+            r for r in sorted(csv_observations[p], key=lambda x: x["date"])
+            if p == "P2" or calendar.is_session(parse_date(r["date"]))
+        ]
+        recent_7 = valid_csv[-7:]
+        api_map = {r["date"]: float(r["value"]) for r in api_res.get("confirmed", [])}
+        pct_diffs = []
+        for row in recent_7:
+            d_str = row["date"]
+            c_val = float(row["value"])
+            if d_str in api_map and c_val > 0:
+                a_val = api_map[d_str]
+                pct_diffs.append(((a_val - c_val) / c_val) * 100.0)
+        if recent_7:
+            s_ymd = recent_7[0]["date"].replace("-", "")[2:]
+            e_ymd = recent_7[-1]["date"].replace("-", "")[2:]
+            mean_pct = sum(pct_diffs) / len(pct_diffs) if pct_diffs else 0.0
+            discrepancy_7d[p] = {
+                "start_date": recent_7[0]["date"],
+                "end_date": recent_7[-1]["date"],
+                "range_tag": f"{s_ymd}-{e_ymd}",
+                "matched_days": len(pct_diffs),
+                "target_days": len(recent_7),
+                "mean_diff_pct": round(mean_pct, 2),
+                "summary": f"({s_ymd}-{e_ymd}기준:{mean_pct:+.2f}%)" if pct_diffs else f"({s_ymd}-{e_ymd}기준:비교대기)",
+            }
+        else:
+            discrepancy_7d[p] = {"range_tag": "미확보", "mean_diff_pct": 0.0, "summary": "(데이터 미확보)"}
 
     # Determine freshness
     latest_dates = {
@@ -405,6 +437,7 @@ def load_auto_market(
                             "pending_bars":r.get('pending_bars',[])} for p, r in api_results.items()},
         "today_live_prices": today_live_prices,
         "reconciliations": reconciliations,
+        "investing_yfinance_discrepancy": discrepancy_7d,
         "latest_confirmed_dates": latest_dates,
         "data_freshness_notice": (
             f"최신 확정 종가: P1={latest_dates['P1']}, P2={latest_dates['P2']}"
@@ -461,6 +494,9 @@ def load_auto_market(
     print("  • 데이터 출처 구분:")
     print("    - IOG 원본 게임 수요: status_raw.txt (게임 내 실제 확정 주문)")
     print("    - 시장 시세: 외부 금융시장 데이터 (수요예측 참고용 관측치)")
+    p1_disc = discrepancy_7d.get("P1", {}).get("summary", "")
+    p2_disc = discrepancy_7d.get("P2", {}).get("summary", "")
+    print(f"    - Investing 대비 표준 시세 차이(최근 7영업일): P1 {p1_disc} / P2 {p2_disc}")
     print("-" * 70)
 
     return final_observations, source

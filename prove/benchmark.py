@@ -1,14 +1,17 @@
 """Shared point-in-time forecasts and equal-origin walk-forward evaluation."""
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import hashlib
 import json
 import math
+import os
 from time import perf_counter
 from settings.time import KST, parse_as_of, parse_date, date_range
 from model.demand import wma3, technical, lightgbm, chronos2, timesfm
 from model.demand.exogenous import Covariates, build as build_covariates
 
 DEMAND_IDS = (*wma3.STRATEGIES, *technical.STRATEGIES, 'lightgbm', 'chronos2', 'timesfm')
+GPU_MODEL_FAMILIES = ('chronos2', 'timesfm', 'lightgbm')
 
 
 def metrics(actual, predicted, anchors=None):
@@ -56,7 +59,7 @@ def _worker(queue, model, values, horizon, product, options):
 
 def bounded_predict(model, values, horizon, product, options):
     base = model.partition('+')[0]
-    if base not in ('chronos2', 'timesfm') or options.get('in_process'):
+    if base not in ('chronos2', 'timesfm') or options.get('in_process', True):
         return _model_predict(model, values, horizon, product, options)
     import multiprocessing as mp
     ctx = mp.get_context('spawn')
@@ -111,8 +114,11 @@ def predict_candidate(model, observations, product, as_of, start, end, calendar,
         base, _, variant = model.partition('+')
         local_options = dict(options)
         if variant and variant != 'drop_dispersion':
-            local_options['_covariates'] = build_covariates(training,future,timestamp,variant.split(','),
-                Covariates(options.get('exogenous_data',{'sources':{}})),lag_external=base=='lightgbm')
+            local_options['_covariates'] = build_covariates(
+                training, future, timestamp, variant.split(','),
+                Covariates(options.get('exogenous_data', {'sources': {}})),
+                lag_external=base == 'lightgbm',
+            )
         predictions = bounded_predict(model, values, len(future), product, local_options)
         if len(predictions) != len(future) or any(not math.isfinite(v) or v < 0 for v in predictions):
             raise ValueError('예측값 길이/유한성/비음수 오류')
@@ -150,8 +156,19 @@ def predict_candidate(model, observations, product, as_of, start, end, calendar,
 
 
 def compare_demand(observations, product, as_of, start, end, calendar, **options):
-    models=feature_candidate_ids(product) if options.get('enable_beta_features') else DEMAND_IDS
-    return [predict_candidate(m, observations, product, as_of, start, end, calendar, **options) for m in models]
+    models = feature_candidate_ids(product) if options.get('enable_beta_features') else DEMAND_IDS
+    cpu_models = [m for m in models if m.partition('+')[0] not in GPU_MODEL_FAMILIES]
+    gpu_models = [m for m in models if m.partition('+')[0] in GPU_MODEL_FAMILIES]
+    results_map = {}
+    if cpu_models:
+        max_w = min(len(cpu_models), os.cpu_count() or 4)
+        with ThreadPoolExecutor(max_workers=max_w) as pool:
+            futs = {pool.submit(predict_candidate, m, observations, product, as_of, start, end, calendar, **options): m for m in cpu_models}
+            for fut, m in futs.items():
+                results_map[m] = fut.result()
+    for m in gpu_models:
+        results_map[m] = predict_candidate(m, observations, product, as_of, start, end, calendar, **options)
+    return [results_map[m] for m in models]
 
 
 def feature_candidate_ids(product):
@@ -171,9 +188,11 @@ def walk_forward(observations, product, calendar, as_of, *, weeks=12, models=DEM
     actual = {r['date']: r['value'] for r in observations if parse_as_of(r['available_at']) <= timestamp and r['close_confirmed']}
     if not actual: return {'status': 'insufficient_data', 'models': {}, 'records': [], 'origins': []}
     first, last = min(map(parse_date, actual)), max(map(parse_date, actual))
+    total_days = (last - first).days
+    min_history = min(90, max(7, int(total_days * 0.4))) if total_days < 180 else 90
     origins = []
     skipped = []
-    for day in date_range(first+timedelta(days=90), last-timedelta(days=7)):
+    for day in date_range(first+timedelta(days=min_history), last-timedelta(days=7)):
         if day.weekday() != 5: continue
         cutoff = datetime.combine(day, datetime.min.time(), tzinfo=KST).replace(hour=23, minute=59)
         if calendar.schedule is not None and parse_as_of(calendar.schedule['known_at']) > cutoff:
@@ -183,16 +202,32 @@ def walk_forward(observations, product, calendar, as_of, *, weeks=12, models=DEM
         if all(str(d) in actual or (product == 'P1' and not calendar.is_session(d)) for d in targets):
             origins.append(day)
         else: skipped.append(str(day))
+    if not origins and total_days >= 8:
+        # 단기 조회(1~3개월 등)에서도 평가가 누락되지 않도록 최근 7일 전 확정 시점을 백테스트 기준점으로 활용
+        fallback_origin = last - timedelta(days=7)
+        if fallback_origin >= first:
+            origins = [fallback_origin]
     origins = origins[-weeks:]
     if origin_dates is not None: origins = [d for d in origins if str(d) in origin_dates]
     records, failures = [], {m: [] for m in models}
     runtime = {m: 0.0 for m in models}
+    cpu_models = [m for m in models if m.partition('+')[0] not in GPU_MODEL_FAMILIES]
+    gpu_models = [m for m in models if m.partition('+')[0] in GPU_MODEL_FAMILIES]
+    max_w = min(max(1, len(cpu_models)), os.cpu_count() or 4)
     for index, origin in enumerate(origins):
         cutoff = datetime.combine(origin, datetime.min.time(), tzinfo=KST).replace(hour=23, minute=59)
         start, end = origin+timedelta(days=1), origin+timedelta(days=7)
-        split = 'validation' if index < len(origins)//2 else 'test'
+        split = 'validation' if (index < max(1, len(origins)//2)) else 'test'
+        fold_candidates = {}
+        if cpu_models:
+            with ThreadPoolExecutor(max_workers=max_w) as pool:
+                futs = {pool.submit(predict_candidate, m, observations, product, cutoff, start, end, calendar, **options): m for m in cpu_models}
+                for fut, m in futs.items():
+                    fold_candidates[m] = fut.result()
+        for m in gpu_models:
+            fold_candidates[m] = predict_candidate(m, observations, product, cutoff, start, end, calendar, **options)
         for model in models:
-            candidate = predict_candidate(model, observations, product, cutoff, start, end, calendar, **options)
+            candidate = fold_candidates[model]
             if options.get('progress'):
                 print(f'{product} {origin} {model} {candidate["status"]} {candidate["runtime_seconds"]:.2f}s',flush=True)
             runtime[model] += candidate['runtime_seconds']

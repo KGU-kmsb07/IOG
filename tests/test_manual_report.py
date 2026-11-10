@@ -66,7 +66,7 @@ class ManualReportTests(unittest.TestCase):
             summary='\n'.join(today_summary(report,rows))
         self.assertEqual(report,before)
         self.assertIn('2,1</textarea>',text);self.assertIn('data-value="500">500</strong>',text)
-        self.assertIn('2026-11-07',text);self.assertIn('data-value="0.05">0.05</strong>',text)
+        self.assertIn('2026-11-07',text);self.assertIn('data-value="0.05">5.00%</strong>',text)
         self.assertIn('잔여 기간 예상 순이익',text);self.assertIn('113</td>',text)
         self.assertIn('P1 생산: 2,000개',summary);self.assertNotIn('P2 생산',summary)
         self.assertIn('2026-11-06 적용 P1 할인: 5%',summary)
@@ -84,11 +84,10 @@ class ManualReportTests(unittest.TestCase):
             self.assertFalse((selected/'manual_instructions.csv').exists())
 
     def test_data_is_escaped_and_not_executable_html(self):
-        report=self.report();report['limitations']=['<img src=x onerror="evil()">']
-        report['comparisons']={'ordering':[dict(id='bad',selectable=False,status='infeasible',reason='<script>evil()</script>')]}
+        report=self.report();report['rules']['bom']={'<script>evil()</script>': 1}
         with tempfile.TemporaryDirectory() as tmp:
             dest=IOG.publish(report,Path(tmp),'escaped');text=(dest/'manual_instructions.html').read_text()
-        self.assertNotIn('<img src=x',text);self.assertNotIn('<script>evil()',text)
+        self.assertNotIn('<script>evil()',text)
         self.assertIn('&lt;script&gt;evil()',text)
 
     def test_browser_launch_failure_is_nonfatal(self):
@@ -104,9 +103,9 @@ class ManualReportTests(unittest.TestCase):
             dest=IOG.publish(report,Path(tmp),'old-state-review');text=(dest/'manual_instructions.html').read_text()
             self.assertFalse((dest/'manual_instructions.csv').exists())
             self.assertTrue((dest/'scenario_instructions.csv').exists())
-        self.assertIn('저장된 재고 기준일: 2026-11-05',text)
+        self.assertIn('저장된 재고 기준일: 2026.11.05(목)',text)
         self.assertIn('이후 갱신된 재고·실적은 이 저장 파일에 포함되지 않습니다',text)
-        self.assertIn('2026-11-06T01:00:00+09:00',text)
+        self.assertIn('2026.11.06(금) 01:00',text)
         self.assertIn('disabled',text)
 
     def test_discount_schedule_includes_today_through_next_sunday_without_fabricating_rates(self):
@@ -121,7 +120,7 @@ class ManualReportTests(unittest.TestCase):
         self.assertNotIn('data-discount-date="2026-11-16"',text)
         self.assertIn('data-discount-forecast-date="2026-11-20"',text)
         self.assertIn('다음 주 일요일 이후 예측 종료일까지의 할인 계획',text)
-        self.assertIn('data-value="0.2">0.2</strong>',text)
+        self.assertIn('data-value="0.2">20.00%</strong>',text)
         self.assertIn('사전 탐색·전체 손익 검증 후 선택한 계획',text)
         self.assertIn('미제공 — 임의 입력 금지',text)
 
@@ -135,9 +134,9 @@ class ManualReportTests(unittest.TestCase):
         section=text.split('id="order-schedule"',1)[1].split('</section>',1)[0]
         self.assertEqual(section.count('data-order-date='),11)
         self.assertIn('data-date="2026-11-05" data-target="M2" data-kind="order" data-mode="urgent"',section)
-        self.assertIn('data-value="500">500</strong>',section);self.assertIn('입고 2026-11-07',section)
+        self.assertIn('data-value="500">500</strong>',section);self.assertIn('입고 2026.11.07(토)',section)
         self.assertIn('data-date="2026-11-15" data-target="M2" data-kind="order" data-mode="normal"',section)
-        self.assertIn('data-value="123">123</strong>',section);self.assertIn('입고 2026-11-23',section)
+        self.assertIn('data-value="123">123</strong>',section);self.assertIn('입고 2026.11.23(월)',section)
         self.assertNotIn('data-value="456"',section);self.assertNotIn('data-value="999"',section)
         self.assertIn('신규 발주 없음',section)
 

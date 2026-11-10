@@ -47,15 +47,25 @@ def predict(values, horizon, product='P1', *, extra_features=None, future_featur
     for t in range(30, len(values)):
         x.append(make_features(values[:t], extra_features[t] if extra_features is not None else []))
         target.append(math.log(values[t]/values[t-1]))
-    model = lgb.train(
-        {'objective':'regression', 'verbosity':-1, 'num_leaves':7,
-         'learning_rate':.05, 'min_data_in_leaf':10, 'seed':42,
-         'num_threads':1, 'deterministic':True, 'force_col_wise':True},
-        lgb.Dataset(np.asarray(x), label=np.asarray(target)), num_boost_round=40)
+    dataset = lgb.Dataset(np.asarray(x), label=np.asarray(target))
+    base_params = {
+        'objective': 'regression',
+        'verbosity': -1,
+        'num_leaves': 7,
+        'learning_rate': .05,
+        'min_data_in_leaf': 10,
+        'seed': 42,
+        'num_threads': -1,
+    }
+    try:
+        model = lgb.train({**base_params, 'device': 'cuda'}, dataset, num_boost_round=40)
+    except Exception:
+        dataset = lgb.Dataset(np.asarray(x), label=np.asarray(target))
+        model = lgb.train({**base_params, 'deterministic': True, 'force_col_wise': True}, dataset, num_boost_round=40)
     path, output = list(values), []
     for step in range(horizon):
         extra = future_features[step] if future_features is not None else []
-        drift = float(model.predict(np.asarray([make_features(path, extra)]), num_threads=1)[0])
+        drift = float(model.predict(np.asarray([make_features(path, extra)]), num_threads=-1)[0])
         value = path[-1]*math.exp(max(-.2, min(.2, drift)))
         path.append(value)
         output.append(value)

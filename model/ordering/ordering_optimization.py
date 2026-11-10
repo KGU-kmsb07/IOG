@@ -1,4 +1,4 @@
-"""HiGHS MILP procurement; the independent DP is retained for validation only."""
+"""HiGHS MILP procurement optimization."""
 from datetime import date, timedelta
 import math
 from time import perf_counter
@@ -104,7 +104,7 @@ def _optimize_dp(net, state, rules, end):
     return orders, issues, certificates
 
 
-def optimize(net, state, rules, end, *, time_limit=10):
+def optimize(net, state, rules, end, *, time_limit=10, allow_urgent=True):
     started = perf_counter()
     start = date.fromisoformat(state['date'])
     end_date = date.fromisoformat(end) if isinstance(end, str) else end
@@ -138,6 +138,8 @@ def optimize(net, state, rules, end, *, time_limit=10):
         options = []
         for d in dates:
             for mode, lead in rules['lead'][m].items():
+                if not allow_urgent and mode == 'urgent':
+                    continue
                 arrival = d + timedelta(days=lead)
                 usable = arrival + timedelta(days=0 if rules['receipt_before_production'] else 1)
                 if usable <= end_date:
