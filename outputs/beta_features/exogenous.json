@@ -6,11 +6,6 @@
       "endpoint": "https://query1.finance.yahoo.com/v8/finance/chart/KRW=X",
       "observations": [
         {
-          "date": "2016-11-10",
-          "value": 1156.280029296875,
-          "available_at": "2016-11-11T09:00:00+09:00"
-        },
-        {
           "date": "2016-11-11",
           "value": 1164.949951171875,
           "available_at": "2016-11-12T09:00:00+09:00"
@@ -13007,8 +13002,13 @@
         },
         {
           "date": "2026-11-10",
-          "value": 1343.9000244140625,
+          "value": 1343.8399658203125,
           "available_at": "2026-11-11T09:00:00+09:00"
+        },
+        {
+          "date": "2026-11-11",
+          "value": 1335.97998046875,
+          "available_at": "2026-11-12T09:00:00+09:00"
         }
       ],
       "availability_basis": "FX market close + 1 day 09:00 KST",
@@ -13018,11 +13018,6 @@
       "status": "downloaded",
       "endpoint": "https://query1.finance.yahoo.com/v8/finance/chart/%5EIXIC",
       "observations": [
-        {
-          "date": "2016-11-10",
-          "value": 5208.7998046875,
-          "available_at": "2016-11-11T09:00:00+09:00"
-        },
         {
           "date": "2016-11-11",
           "value": 5237.10986328125,
@@ -25580,7 +25575,7 @@
         },
         {
           "date": "2026-11-10",
-          "value": 24938.091796875,
+          "value": 25065.875,
           "available_at": "2026-11-11T09:00:00+09:00"
         }
       ],
@@ -38163,7 +38158,7 @@
         },
         {
           "date": "2026-11-10",
-          "value": 20.559999465942383,
+          "value": 19.459999084472656,
           "available_at": "2026-11-11T09:00:00+09:00"
         }
       ],
@@ -38174,11 +38169,6 @@
       "status": "downloaded",
       "endpoint": "https://query1.finance.yahoo.com/v8/finance/chart/%5ESOX",
       "observations": [
-        {
-          "date": "2016-11-10",
-          "value": 806.0900268554688,
-          "available_at": "2016-11-11T09:00:00+09:00"
-        },
         {
           "date": "2016-11-11",
           "value": 837.239990234375,
@@ -50736,7 +50726,7 @@
         },
         {
           "date": "2026-11-10",
-          "value": 9842.5078125,
+          "value": 9998.330078125,
           "available_at": "2026-11-11T09:00:00+09:00"
         }
       ],
@@ -50747,11 +50737,6 @@
       "status": "downloaded",
       "endpoint": "https://query1.finance.yahoo.com/v8/finance/chart/KRW=X",
       "observations": [
-        {
-          "date": "2016-11-10",
-          "value": 1156.280029296875,
-          "available_at": "2016-11-11T09:00:00+09:00"
-        },
         {
           "date": "2016-11-11",
           "value": 1164.949951171875,
@@ -63749,8 +63734,13 @@
         },
         {
           "date": "2026-11-10",
-          "value": 1343.9000244140625,
+          "value": 1343.8399658203125,
           "available_at": "2026-11-11T09:00:00+09:00"
+        },
+        {
+          "date": "2026-11-11",
+          "value": 1335.97998046875,
+          "available_at": "2026-11-12T09:00:00+09:00"
         }
       ],
       "availability_basis": "FX market close + 1 day 09:00 KST",
@@ -101349,6 +101339,11 @@
           "date": "2026-11-11",
           "value": 5.925e-05,
           "available_at": "2026-11-11T01:05:00.002000+09:00"
+        },
+        {
+          "date": "2026-11-11",
+          "value": 7.999e-05,
+          "available_at": "2026-11-11T09:05:00.002000+09:00"
         }
       ],
       "availability_basis": "fundingTime + 5 minutes research lag",
@@ -113885,8 +113880,13 @@
         },
         {
           "date": "2026-11-10",
-          "value": 7315.07583057,
+          "value": 10577.16077662,
           "available_at": "2026-11-11T00:05:00+00:00"
+        },
+        {
+          "date": "2026-11-11",
+          "value": 1167.60213539,
+          "available_at": "2026-11-12T00:05:00+00:00"
         }
       ],
       "availability_basis": "UTC daily bucket end + 5 minutes research lag",
@@ -113895,7 +113895,7 @@
   },
   "start": "2020-01-01",
   "end": "2026-11-11",
-  "last_refresh_attempt_at": "2026-11-11T01:48:41.782247+09:00",
+  "last_refresh_attempt_at": "2026-11-11T13:18:11.526432+09:00",
   "refresh_failures": {},
-  "retrieved_at": "2026-11-11T01:48:41.782247+09:00"
+  "retrieved_at": "2026-11-11T13:18:11.526432+09:00"
 }

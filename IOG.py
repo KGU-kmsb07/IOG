@@ -612,13 +612,9 @@ def inventory_candidates(production, state, dates, rules, ratio, *, demand=None,
             ('eoq', 'newsvendor'),
             ('poq', 'newsvendor'),
             ('ww', 'newsvendor'),
-            ('lfl', 'none'),
-            ('eoq', 'none'),
-            ('poq', 'none'),
-            ('ww', 'none'),
         )
     elif use_safety_stock is False:
-        core_combos = (('lfl', 'none'), ('eoq', 'none'), ('poq', 'none'), ('ww', 'none'))
+        core_combos = (('lfl', 'none'), ('eoq', 'none'), ('poq', 'none'), ('rop', 'none'), ('ww', 'none'))
     else:
         safeties = ('none', 'ratio', 'normal') if normal_ready else ('none', 'ratio')
         core_combos = tuple((m, s) for m in ('lfl', 'eoq', 'rop', 'ww') for s in safeties)
@@ -634,6 +630,7 @@ def inventory_candidates(production, state, dates, rules, ratio, *, demand=None,
                 lead=rules['lead'][m]['normal'],
                 service=rules.get('safety_service_level', 0.95),
                 rules=rules,
+                material=m,
             )
             for m in MATERIALS
         }
@@ -714,7 +711,7 @@ def inventory_candidates(production, state, dates, rules, ratio, *, demand=None,
             candidate['safety_assessment'] = safety_stock.assess(candidate['comparison_simulation']['daily'], buffer)
         candidate['runtime_seconds'] = perf_counter() - started
         candidates.append(candidate)
-    if not normal_ready:
+    if use_safety_stock is None and not normal_ready:
         candidates.append({'id': 'normal_service_level', 'status': 'unavailable', 'selectable': False,
                            'reason': '선택 수요모델의 공통 검증 잔차 20건 필요; 0.05 설정은 서비스레벨이 아님'})
     return candidates
@@ -854,14 +851,21 @@ def best_id(candidates, metric, maximize=False):
     return min(valid, key=lambda c: ((-1 if maximize else 1) * c['metrics'][metric], c['id']))['id']
 
 
-def replan_discount(changed, state, rules, calendar, tables, ratio, production_ids, inventory_id, ordering_id, cache=None, errors=None):
+def replan_discount(changed, state, rules, calendar, tables, ratio, production_ids, inventory_id, ordering_id, cache=None, errors=None, use_safety_stock=None):
     new_prod = []
     for product in PRODUCTS:
         policy, seq = production_ids[product].split(':')
         plan, _ = lot_sizing.make_plan(changed[product], state, product, rules, calendar, tables, policy, seq, cache=cache)
         new_prod.extend(plan)
     new_dates = list(map(parse_date, sorted(changed['P1'])))
-    inv = next(c for c in inventory_candidates(new_prod, state, new_dates, rules, ratio, errors=errors) if c['id'] == inventory_id)
+    if use_safety_stock is None:
+        if '.newsvendor' in inventory_id:
+            use_safety_stock = True
+        elif inventory_id.endswith('.none'):
+            use_safety_stock = False
+        else:
+            use_safety_stock = None
+    inv = next(c for c in inventory_candidates(new_prod, state, new_dates, rules, ratio, errors=errors, use_safety_stock=use_safety_stock) if c['id'] == inventory_id)
     planned = normal_emergency.execute(ordering_id, inv['receipts'], state, rules, max(changed['P1']))
     sim = simulate(state, changed, new_prod, planned['orders'], rules, calendar, tables=tables)
     if planned['status'] != 'feasible' or sim['status'] != 'feasible':
@@ -1059,7 +1063,7 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
 
     candidates = computed(
         'inventory',
-        [production, state, dates, rules, ratio, demand, material_errors],
+        [production, state, dates, rules, ratio, demand, material_errors, use_ss_flag, allow_urgent_flag],
         lambda: inventory_candidates(
             production, state, dates, rules, ratio, demand=demand, calendar=calendar, tables=tables, errors=material_errors, repair=True, cache=cache,
             procurement_method='mixed' if allow_urgent_flag else 'normal_only',
@@ -1144,7 +1148,7 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
     print('\n선택한 생산계획으로 재고·발주 수량을 확정 계산합니다. 앞서 선택한 정책은 유지합니다.')
     coordinated = computed(
         'inventory.coordinated',
-        [production, state, dates, rules, ratio, demand, material_errors, ordering_id],
+        [production, state, dates, rules, ratio, demand, material_errors, ordering_id, use_ss_flag],
         lambda: inventory_candidates(
             production,
             state,
@@ -1158,6 +1162,7 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
             repair=True,
             cache=cache,
             procurement_method=ordering_id,
+            use_safety_stock=use_ss_flag,
         ),
     )
     inventory = next((c for c in coordinated if c['id'] == inventory_id), coordinated[0])
@@ -1222,6 +1227,7 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
             chosen['ordering']['id'],
             cache,
             material_errors,
+            use_safety_stock=use_ss_flag,
         )
 
     policy_ids = [chosen['production.' + p]['id'] for p in PRODUCTS] + [chosen['inventory']['id'], chosen['ordering']['id']]
@@ -1381,6 +1387,7 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
             chosen['ordering']['id'],
             cache,
             material_errors,
+            use_safety_stock=use_ss_flag,
         )
 
     report['robustness'] = prove_robustness.assess(

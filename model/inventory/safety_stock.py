@@ -27,7 +27,7 @@ def read_ratio(path) -> float:
     return float(match[1])
 
 
-def compute(mean_daily, *, method='none', ratio=0.05, errors=None, lead=1, service=0.95, std_daily=None, rules=None) -> int:
+def compute(mean_daily, *, method='none', ratio=0.05, errors=None, lead=1, service=0.95, std_daily=None, rules=None, material=None) -> int:
     """자재별 안전재고(Safety Stock) 목표 수량을 산출한다."""
     if not math.isfinite(mean_daily) or mean_daily < 0 or lead < 0:
         raise ValueError('안전재고 입력 오류')
