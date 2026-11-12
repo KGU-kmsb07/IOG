@@ -2,7 +2,7 @@
 
 from bisect import bisect_right
 import csv
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import hashlib
 import io
 import json
@@ -109,8 +109,10 @@ def _fetch_yahoo_series(symbol: str, delay_days: int = 1, timeout: float = 10.0)
     return observations
 
 
-def fetch_sources(path, start='2020-01-01', end='2026-11-04'):
+def fetch_sources(path, start='2020-01-01', end=None):
     """공식 외부 API에서 P1(환율·나스닥·반도체) 및 P2(거래량·펀딩비·VIX) 시계열을 수집한다."""
+    if end is None:
+        end = str(date.today())
     sources = {}
 
     def get(url):

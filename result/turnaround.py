@@ -4,17 +4,16 @@ BOM 연동 MRP 자재발주 재계산, 0.00% 할인 동결 및 흑자 전환(BEP
 """
 
 from copy import deepcopy
-from datetime import date, timedelta
+from datetime import date
 from html import escape
 import math
-from pathlib import Path
 
 from model.endgame import endgame_optimization
 from model.inventory import mrp
 from model.ordering import normal_emergency
 from model.production import lot_sizing
 from model.production.makespan import WEEKDAYS
-from result.profit import COST_KEYS, MATERIALS, PRODUCTS
+from result.profit import MATERIALS, PRODUCTS
 from result.simulation import simulate
 from settings.time import parse_date
 
@@ -34,22 +33,19 @@ def compute_target_safety_stock(prod: str, report: dict, rules: dict, lead_days:
     prod_demand = demand.get(prod, {})
     vals = [float(v) for v in prod_demand.values() if float(v) > 0]
 
-    # P1 및 P2 수요 변동성 기본값 (표준 SCM 변동계수 약 6~8% 기준)
-    if prod == 'P1':
-        default_sigma = 11380.0
-    else:
-        default_sigma = 6600.0
+    # P1 및 P2 수요 변동성 (변동계수 CV: P1 약 6.15%, P2 약 4.71%)
+    default_cv = 0.0615 if prod == 'P1' else 0.0471
 
     if len(vals) >= 2:
         mu = mean(vals)
         raw_sig = pstdev(vals)
-        sigma = raw_sig if raw_sig > 0 else default_sigma
+        sigma = raw_sig if raw_sig > 0 else (mu * default_cv)
     elif len(vals) == 1:
         mu = vals[0]
-        sigma = default_sigma
+        sigma = mu * default_cv
     else:
         mu = 185000.0 if prod == 'P1' else 140000.0
-        sigma = default_sigma
+        sigma = mu * default_cv
 
     obs = (report.get('observations') or {}).get(prod, [])
     if len(obs) >= 7:
@@ -96,7 +92,7 @@ def prompt_turnaround_selection(report: dict, interactive: bool = True) -> dict 
     p2_gap = max(0, p2_ss['target_ss'] - p2_stock)
 
     observed = report.get('observed_totals', {})
-    cum_loss = observed.get('profit', -46768670)
+    cum_loss = observed.get('profit', 0)
     loss_str = f"{cum_loss:,.0f}원" if cum_loss < 0 else f"+{cum_loss:,.0f}원"
 
     print("\n" + "=" * 70)
@@ -181,7 +177,7 @@ def derive_turnaround_plan(report: dict, config: dict, rules: dict, calendar, ta
 
     # 1. 생산 계획 증량 및 20대 기계 Flow Shop 재스케줄링 (일별 동적 안전쿠션 결손 갭 자가 수렴 엔진)
     turnaround_production = deepcopy(base_final['production'])
-    plan_start = context.get('plan_start', state.get('date', '2026-11-15'))
+    plan_start = context.get('plan_start') or state.get('date') or str(date.today())
     committed_dates = {r['date'] for r in state.get('production', [])}
 
     demand = base_final.get('demand') or report.get('selected_base_demand', {})
@@ -209,7 +205,7 @@ def derive_turnaround_plan(report: dict, config: dict, rules: dict, calendar, ta
         if not max_single_surge or max_single_surge <= 0:
             max_single_surge = ss_info.get('target_jobs', 20)
 
-        cap_daily_jobs = min(rules.get('max_jobs', 500), 230)
+        cap_daily_jobs = rules.get('max_jobs', 500)
 
         # 일별 동적 결손 갭(Deficit Gap) 추적 및 증량
         for row in editable_rows:
@@ -286,14 +282,15 @@ def derive_turnaround_plan(report: dict, config: dict, rules: dict, calendar, ta
         d_ord = t_ord - b_ord
 
         stock = state.get('inventory', {}).get(m, 0)
-        if m == 'M1':
-            feasibility = '안전 (기존 재고 25.5만 + 11/13 정상입고 24.6만으로 즉시 충당)'
-        elif m == 'M2':
-            feasibility = '안전 (11/12 정상입고 200만개 완료, 잔여 158.8만으로 완벽 충당)'
-        elif m == 'M3':
-            feasibility = '영향 없음 (P1 전용 버퍼 가동으로 M3 소요 변동 0개)'
+        stockout_days = turnaround_mrp_tables.get(m, {}).get('stockout_days', [])
+        if stockout_days:
+            feasibility = f"⚠ 주의: 결품 발생 위험 ({len(stockout_days)}일간 결손)"
+        elif d_ord > 0:
+            feasibility = f"안전 (추가 신규발주 +{d_ord:,}개로 안정적 조달 충당)"
+        elif d_req > 0:
+            feasibility = f"안전 (기존 재고 {stock:,}개 및 기발주 입고분으로 즉시 충당)"
         else:
-            feasibility = '안전'
+            feasibility = f"안전 (소요 변동 없음 · 기존 재고 {stock:,}개로 충분)"
 
         mrp_comparison.append({
             'material': m,
@@ -323,12 +320,19 @@ def derive_turnaround_plan(report: dict, config: dict, rules: dict, calendar, ta
 
     # 5. BEP(흑자 전환일) 및 영구 안정화 궤적 분석
     observed = report.get('observed_totals', {})
-    initial_loss = observed.get('profit', -46768670)
+    initial_loss = observed.get('profit', 0)
     
     cum = initial_loss
     trajectory = []
     bep_date = None
     stabilization_date = None
+
+    # 일자별 입고 예정 자재 파악 (주석 및 주요 이벤트 표시용)
+    arrivals_by_date = {}
+    for ord_row in (turnaround_orders + (state.get('orders') or [])):
+        arr_date = ord_row.get('arrival')
+        if arr_date:
+            arrivals_by_date.setdefault(arr_date, []).append(ord_row)
     
     for row in sim.get('ledger', []):
         d_str = row['date']
@@ -338,13 +342,14 @@ def derive_turnaround_plan(report: dict, config: dict, rules: dict, calendar, ta
         cum += daily_prof
         
         note = ''
-        if d_str == '2026-11-12':
-            note = '기존 M2 200만 개 입고비(-5,300만 원) 장부 일시 차감'
-        elif d_str == '2026-11-17':
-            note = '기존 M2 231.6만 개 입고비(-6,094만 원) 장부 일시 차감'
-        elif cum >= 0 and bep_date is None:
+        if cum >= 0 and bep_date is None:
             bep_date = d_str
             note = '★ 흑자 전환(BEP) 돌파'
+        elif d_str in arrivals_by_date:
+            arr_items = arrivals_by_date[d_str]
+            big_items = [f"{o.get('material', 'M')} {o.get('quantity', 0)//1000}k" for o in arr_items if o.get('quantity', 0) >= 100000]
+            if big_items:
+                note = f"대형 자재 입고비 반영: {', '.join(big_items)}"
             
         trajectory.append({
             'date': d_str,
