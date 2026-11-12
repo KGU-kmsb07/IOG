@@ -1,15 +1,11 @@
 import csv
-from copy import deepcopy
 from datetime import date, timedelta
-import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 
 import IOG
 from model.production.makespan import load_tables
-from result.manual_report import generate_manual_report, read_instructions, today_summary
 from result.profit import load_rules
 from result.turnaround import (
     derive_turnaround_plan,
@@ -169,7 +165,6 @@ class TurnaroundTests(unittest.TestCase):
         self.assertIn('흑자 전환(BEP) 돌파 예상일', card_html)
         self.assertIn('영구 흑자 안정화 안착일', card_html)
         self.assertIn('일자별 손익 회복 궤적표', card_html)
-        self.assertIn('M2 자재 대량 입고', card_html)
 
     def test_publish_dual_reports(self):
         report = self.sample_report()

@@ -35,16 +35,27 @@ def compute_target_safety_stock(prod: str, report: dict, rules: dict, lead_days:
 
     # P1 및 P2 수요 변동성 (변동계수 CV: P1 약 6.15%, P2 약 4.71%)
     default_cv = 0.0615 if prod == 'P1' else 0.0471
+    mu = mean(vals) if vals else (185000.0 if prod == 'P1' else 140000.0)
 
-    if len(vals) >= 2:
-        mu = mean(vals)
+    # 1. 선택된 AI 수요예측 모델의 실제 검증 오차(MAE/RMSE)로부터 예측 불확실성(σ) 도출
+    chosen_id = (report.get('decisions', {}).get('selected', {}) or {}).get(f'demand.{prod}')
+    comparisons = (report.get('comparisons', {}) or {}).get(f'demand.{prod}', [])
+    model_mae = None
+    if chosen_id:
+        for c in comparisons:
+            if c.get('id') == chosen_id:
+                m_metrics = c.get('metrics', {})
+                model_mae = m_metrics.get('MAE') or m_metrics.get('RMSE')
+                break
+
+    if model_mae and float(model_mae) > 0:
+        sigma = float(model_mae)
+    elif len(vals) >= 2:
         raw_sig = pstdev(vals)
         sigma = raw_sig if raw_sig > 0 else (mu * default_cv)
     elif len(vals) == 1:
-        mu = vals[0]
         sigma = mu * default_cv
     else:
-        mu = 185000.0 if prod == 'P1' else 140000.0
         sigma = mu * default_cv
 
     obs = (report.get('observations') or {}).get(prod, [])
@@ -435,30 +446,6 @@ def render_turnaround_card_html(turnaround_data: dict) -> str:
         + "</tbody></table></div>"
     )
 
-    # MRP 오차 대조표 HTML 렌더링
-    mrp_rows_html = []
-    for r in turnaround_data.get('mrp_comparison', []):
-        diff_r_str = f"+{r['diff_requirement']:,}개" if r['diff_requirement'] > 0 else f"{r['diff_requirement']:,}개"
-        diff_o_str = f"+{r['diff_orders']:,}개" if r['diff_orders'] > 0 else ("0개 (변동없음)" if r['diff_orders'] == 0 else f"{r['diff_orders']:,}개")
-        mrp_rows_html.append(
-            f"<tr>"
-            f"<th style='padding:8px 10px;'>{escape(r['material'])}</th>"
-            f"<td style='padding:8px 10px;'>{r['base_requirement']:,}개</td>"
-            f"<td style='padding:8px 10px;'>{r['turnaround_requirement']:,}개</td>"
-            f"<td style='padding:8px 10px;font-weight:700;color:#08766c;'>{diff_r_str}</td>"
-            f"<td style='padding:8px 10px;'>{diff_o_str}</td>"
-            f"<td style='padding:8px 10px;'><span style='color:#0b8043;font-weight:600;'>{escape(r['feasibility'])}</span></td>"
-            f"</tr>"
-        )
-    mrp_table_html = (
-        "<table style='width:100%;margin-top:8px;font-size:13px;border-collapse:collapse;'>"
-        "<thead><tr style='background:#f1f5f9;text-align:left;'>"
-        "<th style='padding:8px 10px;'>자재</th><th style='padding:8px 10px;'>일반 총소요량</th><th style='padding:8px 10px;'>턴어라운드 소요</th><th style='padding:8px 10px;'>소요 변동(Δ)</th><th style='padding:8px 10px;'>신규발주 변동</th><th style='padding:8px 10px;'>조달 건전성 판정</th>"
-        "</tr></thead><tbody>"
-        + "".join(mrp_rows_html)
-        + "</tbody></table>"
-    )
-
     card_html = f"""
 <div class="turnaround-hero-card" style="background:#ffffff;border:2px solid #08766c;border-radius:10px;padding:24px;margin-bottom:24px;box-shadow:0 4px 14px rgba(8,118,108,0.08);">
   <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e2e8f0;padding-bottom:14px;margin-bottom:18px;">
@@ -472,11 +459,11 @@ def render_turnaround_card_html(turnaround_data: dict) -> str:
     </div>
   </div>
 
-  <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(210px, 1fr));gap:14px;margin-bottom:18px;">
+  <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(210px, 1fr));gap:14px;margin-bottom:20px;">
     <div style="background:#fdf2f2;border:1px solid #fecaca;padding:14px 16px;border-radius:8px;">
-      <div style="font-size:12px;color:#991b1b;font-weight:600;">현재 누적 적자 (출발점)</div>
+      <div style="font-size:12px;color:#991b1b;font-weight:600;">현재 누적 손익 (출발점)</div>
       <div style="font-size:20px;font-weight:800;color:#dc2626;margin-top:4px;">{init_loss_str}</div>
-      <div style="font-size:11px;color:#7f1d1d;margin-top:2px;">P1 결품 손실 극복 과제</div>
+      <div style="font-size:11px;color:#7f1d1d;margin-top:2px;">회복 목표 기준점</div>
     </div>
 
     <div style="background:#f0fdf4;border:1px solid #bbf7d0;padding:14px 16px;border-radius:8px;">
@@ -498,27 +485,10 @@ def render_turnaround_card_html(turnaround_data: dict) -> str:
     </div>
   </div>
 
-  <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;padding:14px 16px;margin-bottom:14px;box-shadow:0 1px 3px rgba(0,0,0,0.04);">
-    <strong style="color:#0f2d2e;font-size:14px;">📦 [BOM 연동 MRP 자재 소요 및 발주 오차 대조표 (일반 vs 턴어라운드)]</strong>
-    {mrp_table_html}
+  <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,0.04);">
+    <strong style="color:#0f2d2e;font-size:15px;">📈 [일자별 손익 회복 궤적표 (매출·비용·당일손익·누적손익)]</strong>
+    {table_html}
   </div>
-
-  <div style="background:#f8fafc;border:1px solid #e2e8f0;padding:12px 16px;border-radius:8px;font-size:13px;color:#334155;margin-bottom:14px;">
-    <strong>🔬 [SCM 화이트박스 수리적 최적화 근거]</strong><br>
-    • <strong>Newsvendor Critical Ratio</strong>: \(CR = \\frac{{C_u}}{{C_u + C_o}} = \\frac{{250}}{{250 + 30}} = 89.29\\% \\implies Z^* = 1.242\)<br>
-    • <strong>동적 결손 갭(Deficit Gap) 자가 수렴</strong>: 당일 예상 잔고 \(I_t\)가 목표 쿠션 \(SS^*\)에 미달할 때만 \(\\Delta Jobs_t = \\lceil \\frac{{SS^* - I_t}}{{1,000}} \\rceil\)을 동적으로 투입하며, 목표 쿠션 달성 시 <strong>0 Jobs로 자동 소멸</strong>하여 불필요한 과잉 보관비와 잔업비를 100% 방지합니다.
-  </div>
-
-  <div style="background:#fffbeb;border-left:4px solid #f59e0b;padding:12px 16px;border-radius:4px;font-size:13px;color:#92400e;line-height:1.6;margin-bottom:14px;">
-    <strong>※ [회계 장부 착시 주의 안내]</strong> 11/12 및 11/17은 기존 발주된 M2 자재 대량 입고(200만 개 및 231.6만 개)로 인해 구매 대금(-5,300만 원, -6,094만 원)이 회계 장부에 일시 반영되면서 누적 손익이 일시적으로 급락합니다. 이는 정상적인 생산 자재 선확보 과정이며, 생산 및 정가 판매가 순차 진행되면서 <strong>11/19(목) BEP 돌파 및 11/20(금) 영구 흑자 궤도에 완벽 안착</strong>합니다.
-  </div>
-
-  <details style="margin:0;border:1px solid #e2e8f0;border-radius:6px;background:#ffffff;">
-    <summary style="font-weight:700;color:#0f2d2e;padding:10px 14px;cursor:pointer;">일자별 손익 회복 궤적표 (11/11 ~ 12/04) 펼쳐보기</summary>
-    <div style="padding:10px 14px 16px;">
-      {table_html}
-    </div>
-  </details>
 </div>
 """
     return card_html

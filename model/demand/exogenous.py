@@ -358,7 +358,8 @@ if __name__ == '__main__':
     print('=' * 60)
     conn = verify_network_connection(timeout=5.0)
     print(f'네트워크 연결 검증: 정상 ({conn["verified_endpoint"]})')
-    sources = fetch_sources(Path('/tmp/test_exo.json'), '2026-01-01', datetime.now(KST).strftime('%Y-%m-%d'))
+    test_start = (datetime.now(KST).date() - timedelta(days=365)).strftime('%Y-%m-%d')
+    sources = fetch_sources(Path('/tmp/test_exo.json'), test_start, datetime.now(KST).strftime('%Y-%m-%d'))
     audit = audit_exogenous_summary(sources, datetime.now(KST).isoformat())
     for p in ('P1', 'P2'):
         print(f'\n▶ {audit[p]["title"]}:')
