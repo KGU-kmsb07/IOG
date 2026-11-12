@@ -264,11 +264,17 @@ def derive_turnaround_plan(report: dict, config: dict, rules: dict, calendar, ta
     sample_prod = 'P1' if 'P1' in demand and demand['P1'] else 'P2'
     dates = [parse_date(d) for d in sorted(demand[sample_prod].keys())]
     
-    # MRP 소요량 및 주문량 산출
-    buffer = {m: 0 for m in MATERIALS}
-    req_base = mrp.requirements(base_final['production'], state, dates, rules, buffer)
-    req = mrp.requirements(turnaround_production, state, dates, rules, buffer)
-    lot_method = decisions.get('inventory', 'eoq.newsvendor').split('.')[0]
+    # MRP 소요량 및 주문량 산출: 3단계(재고)에서 확정된 원자재 안전재고 버퍼(buffer)를 온전히 계승
+    selected_inv_id = decisions.get('inventory')
+    selected_buffer = {m: 0 for m in MATERIALS}
+    for c in report.get('comparisons', {}).get('inventory', []):
+        if c.get('id') == selected_inv_id:
+            selected_buffer = c.get('buffer', selected_buffer)
+            break
+
+    req_base = mrp.requirements(base_final['production'], state, dates, rules, selected_buffer)
+    req = mrp.requirements(turnaround_production, state, dates, rules, selected_buffer)
+    lot_method = (selected_inv_id or 'eoq.newsvendor').split('.')[0]
     receipts = mrp.receipt_lots(req, state, rules, lot_method)
     
     ordering_id = decisions.get('ordering', 'milp')
