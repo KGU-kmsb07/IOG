@@ -1,5 +1,6 @@
 """Official LightGBM log-return forecasting; no substitute prediction engine."""
 import math
+import os
 from statistics import pstdev
 
 
@@ -56,12 +57,18 @@ def predict(values, horizon, product='P1', *, extra_features=None, future_featur
         'min_data_in_leaf': 10,
         'seed': 42,
         'num_threads': -1,
+        'deterministic': True,
+        'force_col_wise': True,
     }
-    try:
-        model = lgb.train({**base_params, 'device': 'cuda'}, dataset, num_boost_round=40)
-    except Exception:
-        dataset = lgb.Dataset(np.asarray(x), label=np.asarray(target))
-        model = lgb.train({**base_params, 'deterministic': True, 'force_col_wise': True}, dataset, num_boost_round=40)
+    use_cuda = os.environ.get('LIGHTGBM_ENABLE_CUDA') == '1' or os.environ.get('LIGHTGBM_DEVICE') == 'cuda'
+    if use_cuda:
+        try:
+            model = lgb.train({**base_params, 'device': 'cuda'}, dataset, num_boost_round=40)
+        except Exception:
+            dataset = lgb.Dataset(np.asarray(x), label=np.asarray(target))
+            model = lgb.train({**base_params, 'device': 'cpu'}, dataset, num_boost_round=40)
+    else:
+        model = lgb.train({**base_params, 'device': 'cpu'}, dataset, num_boost_round=40)
     path, output = list(values), []
     for step in range(horizon):
         extra = future_features[step] if future_features is not None else []

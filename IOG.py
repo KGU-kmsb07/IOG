@@ -1458,7 +1458,7 @@ def save_audit(report: dict, audits: list, output_root: Path, run_id: str) -> Pa
     return destination
 
 
-def publish(report, output_root, run_id):
+def publish(report, output_root, run_id, turnaround_data=None):
     output_root.mkdir(parents=True, exist_ok=True)
     destination = output_root / run_id
     if destination.exists():
@@ -1701,87 +1701,114 @@ def publish(report, output_root, run_id):
                 writer.writeheader()
                 writer.writerows({k: json.dumps(v, ensure_ascii=False) if isinstance(v, dict) else v for k, v in row.items()} for row in rows)
             name = 'manual_instructions.csv' if report.get('game_inputs_ready', report.get('live_ready')) else 'scenario_instructions.csv'
-            with (staging / name).open('w', encoding='utf-8-sig', newline='') as handle:
-                fields = ['status', 'date', 'kind', 'target', 'quantity', 'jobs', 'sequence', 'mode', 'arrival', 'discount', 'input_timing']
-                writer = csv.DictWriter(handle, fieldnames=fields)
-                writer.writeheader()
-                today = report['context']['as_of'][:10]
-                tomorrow = str(parse_date(today) + timedelta(days=1))
-                label = 'user_selected_forecast_plan' if report.get('game_inputs_ready', report.get('live_ready')) else report['status']
-                for p in PRODUCTS:
-                    for day, value in report.get('selected_base_demand', {}).get(p, {}).items():
+            fields = ['status', 'date', 'kind', 'target', 'quantity', 'jobs', 'sequence', 'mode', 'arrival', 'discount', 'input_timing']
+            today = report['context']['as_of'][:10]
+            tomorrow = str(parse_date(today) + timedelta(days=1))
+            label = 'user_selected_forecast_plan' if report.get('game_inputs_ready', report.get('live_ready')) else report['status']
+
+            def write_instructions_csv_file(target_filename, plan_final, plan_label):
+                with (staging / target_filename).open('w', encoding='utf-8-sig', newline='') as handle:
+                    writer = csv.DictWriter(handle, fieldnames=fields)
+                    writer.writeheader()
+                    for p in PRODUCTS:
+                        for day, value in report.get('selected_base_demand', {}).get(p, {}).items():
+                            writer.writerow({
+                                'status': plan_label,
+                                'date': day,
+                                'kind': 'demand_forecast',
+                                'target': p,
+                                'quantity': math.floor(value),
+                                'input_timing': 'forecast_reference_only',
+                            })
+                    for row in (report.get('state') or {}).get('orders', []):
                         writer.writerow({
-                            'status': label,
-                            'date': day,
-                            'kind': 'demand_forecast',
-                            'target': p,
-                            'quantity': math.floor(value),
-                            'input_timing': 'forecast_reference_only',
+                            'status': 'existing_record',
+                            'date': row['date'],
+                            'kind': 'committed_order',
+                            'target': row['material'],
+                            'quantity': row['quantity'],
+                            'mode': row['mode'],
+                            'arrival': row['arrival'],
+                            'input_timing': 'existing_record_do_not_resubmit',
                         })
-                for row in (report.get('state') or {}).get('orders', []):
-                    writer.writerow({
-                        'status': 'existing_record',
-                        'date': row['date'],
-                        'kind': 'committed_order',
-                        'target': row['material'],
-                        'quantity': row['quantity'],
-                        'mode': row['mode'],
-                        'arrival': row['arrival'],
-                        'input_timing': 'existing_record_do_not_resubmit',
-                    })
-                for row in final['orders']:
-                    writer.writerow({
-                        'status': label,
-                        'date': row['date'],
-                        'kind': 'order',
-                        'target': row['material'],
-                        'input_timing': 'today_decision' if row['date'] == today else 'future_plan',
-                        'quantity': row['quantity'],
-                        'mode': row['mode'],
-                        'arrival': row['arrival'],
-                    })
-                for row in (report.get('state') or {}).get('production', []):
-                    writer.writerow({
-                        'status': 'existing_record; sequence basis: ' + row.get('simulation_sequence_basis', 'reported or unavailable'),
-                        'date': row['date'],
-                        'kind': 'committed_production',
-                        'target': row['product'],
-                        'quantity': row['jobs'] * report['rules']['items_per_job'],
-                        'jobs': row['jobs'],
-                        'sequence': ','.join(map(str, row.get('sequence', []))),
-                        'input_timing': 'existing_record_do_not_resubmit',
-                    })
-                for row in final['production']:
-                    writer.writerow({
-                        'status': label,
-                        'date': row['date'],
-                        'kind': 'production',
-                        'target': row['product'],
-                        'input_timing': 'today_decision' if row['date'] == today else 'future_plan',
-                        'quantity': row['jobs'] * report['rules']['items_per_job'],
-                        'jobs': row['jobs'],
-                        'sequence': ','.join(map(str, row['sequence'])),
-                    })
-                for p, path in final['discounts'].items():
-                    for day, value in path.items():
+                    for row in plan_final['orders']:
                         writer.writerow({
-                            'status': label,
-                            'date': day,
-                            'kind': 'discount',
-                            'target': p,
-                            'discount': value,
-                            'input_timing': 'today_for_next_day' if day == tomorrow else 'future_plan',
+                            'status': plan_label,
+                            'date': row['date'],
+                            'kind': 'order',
+                            'target': row['material'],
+                            'input_timing': 'today_decision' if row['date'] == today else 'future_plan',
+                            'quantity': row['quantity'],
+                            'mode': row['mode'],
+                            'arrival': row['arrival'],
                         })
+                    for row in (report.get('state') or {}).get('production', []):
+                        writer.writerow({
+                            'status': 'existing_record; sequence basis: ' + row.get('simulation_sequence_basis', 'reported or unavailable'),
+                            'date': row['date'],
+                            'kind': 'committed_production',
+                            'target': row['product'],
+                            'quantity': row['jobs'] * report['rules']['items_per_job'],
+                            'jobs': row['jobs'],
+                            'sequence': ','.join(map(str, row.get('sequence', []))),
+                            'input_timing': 'existing_record_do_not_resubmit',
+                        })
+                    for row in plan_final['production']:
+                        writer.writerow({
+                            'status': plan_label,
+                            'date': row['date'],
+                            'kind': 'production',
+                            'target': row['product'],
+                            'input_timing': 'today_decision' if row['date'] == today else 'future_plan',
+                            'quantity': row['jobs'] * report['rules']['items_per_job'],
+                            'jobs': row['jobs'],
+                            'sequence': ','.join(map(str, row['sequence'])),
+                        })
+                    for p, path in plan_final['discounts'].items():
+                        for day, value in path.items():
+                            writer.writerow({
+                                'status': plan_label,
+                                'date': day,
+                                'kind': 'discount',
+                                'target': p,
+                                'discount': value,
+                                'input_timing': 'today_for_next_day' if day == tomorrow else 'future_plan',
+                            })
+
+            write_instructions_csv_file(name, final, label)
+            write_instructions_csv_file('manual_instructions_(일반).csv', final, label)
+            if turnaround_data:
+                write_instructions_csv_file('manual_instructions_(턴어라운드).csv', turnaround_data['final'], 'turnaround_recovery_plan')
+
             with (staging / name).open(encoding='utf-8-sig', newline='') as handle:
                 weekly = [r for r in csv.DictReader(handle) if report['context']['plan_start'] <= r['date'] <= report['context']['plan_end']]
             with (staging / 'weekly_instructions.csv').open('w', encoding='utf-8-sig', newline='') as handle:
                 writer = csv.DictWriter(handle, fieldnames=fields)
                 writer.writeheader()
                 writer.writerows(weekly)
+            with (staging / 'weekly_instructions_(일반).csv').open('w', encoding='utf-8-sig', newline='') as handle:
+                writer = csv.DictWriter(handle, fieldnames=fields)
+                writer.writeheader()
+                writer.writerows(weekly)
+
+            if turnaround_data:
+                with (staging / 'manual_instructions_(턴어라운드).csv').open(encoding='utf-8-sig', newline='') as handle:
+                    t_weekly = [r for r in csv.DictReader(handle) if report['context']['plan_start'] <= r['date'] <= report['context']['plan_end']]
+                with (staging / 'weekly_instructions_(턴어라운드).csv').open('w', encoding='utf-8-sig', newline='') as handle:
+                    writer = csv.DictWriter(handle, fieldnames=fields)
+                    writer.writeheader()
+                    writer.writerows(t_weekly)
             if report.get('all_stages_selected') or report.get('game_inputs_ready'):
                 from result.manual_report import generate_manual_report
                 try:
-                    generate_manual_report(report, staging, strategy_label)
+                    generate_manual_report(report, staging, strategy_label, suffix='_(일반)')
+                    generate_manual_report(report, staging, strategy_label, suffix='')
+                    if turnaround_data:
+                        turnaround_report = deepcopy(report)
+                        turnaround_report['final'] = turnaround_data['final']
+                        if 'mrp_balance_tables' in turnaround_data:
+                            turnaround_report.setdefault('whitebox_theory', {})['mrp_balance_tables'] = turnaround_data['mrp_balance_tables']
+                        generate_manual_report(turnaround_report, staging, strategy_label, suffix='_(턴어라운드)', turnaround_data=turnaround_data)
                 except Exception as exc:
                     print('HTML 보고서 생성 실패: ' + str(exc) + ' / CSV와 터미널 입력값은 계속 제공합니다.')
         staging.rename(destination)
@@ -1792,7 +1819,7 @@ def publish(report, output_root, run_id):
 
 
 def make_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description='IOG 3.2: 생산·재고·발주 수급 의사결정지원시스템')
+    parser = argparse.ArgumentParser(description='IOG 3.3: 생산·재고·발주 수급 의사결정지원시스템 (Turnaround Edition)')
     parser.add_argument(
         '--mode',
         choices=(
@@ -2747,28 +2774,67 @@ def run_application(args, context, holidays):
         )
         for p in PRODUCTS
     }
-    destination = publish(report, args.output_root, run_id)
+    turnaround_data = None
+    if report.get('final') and not args.demo:
+        from result.turnaround import prompt_turnaround_selection, derive_turnaround_plan
+        t_config = prompt_turnaround_selection(report, interactive=args.interactive)
+        if t_config and t_config.get('enabled'):
+            try:
+                turnaround_data = derive_turnaround_plan(report, t_config, rules, calendar, tables)
+                print(f"  → 턴어라운드 플랜 계산 완료 ({t_config['intensity_label']})")
+            except Exception as exc:
+                print(f"  ⚠ 턴어라운드 재계산 실패: {exc} (일반 보고서만 단독 발행합니다)")
+
+    destination = publish(report, args.output_root, run_id, turnaround_data=turnaround_data)
     html_path = destination / 'manual_instructions.html'
-    if report.get('final'):
-        from result.manual_report import read_instructions, today_summary
-        _, instruction_rows = read_instructions(report, destination)
-        print('\n' + '=' * 70)
-        print('★ [오늘 당장 게임에 입력할 결정값] ★')
-        print('=' * 70)
-        for line in today_summary(report, instruction_rows):
-            print(f'  {line}')
-        print('=' * 70)
+    if turnaround_data:
+        t_mrp = turnaround_data.get('mrp_balance_tables')
+        if t_mrp:
+            print('\n' + '=' * 80)
+            print('★ [IOG 3.3 턴어라운드 자재별 MRP 5대 대차대조표 (GR·SR·OH·PR·PO)] ★')
+            print('=' * 80)
+            print_mrp_balance_summary(t_mrp)
+
+        mrp_list = turnaround_data.get('mrp_comparison', [])
+        if mrp_list:
+            print('\n' + '=' * 80)
+            print('★ [IOG 3.3 BOM 연동 MRP 자재 소요 및 발주 오차 대조표 (일반 vs 턴어라운드)] ★')
+            print('=' * 80)
+            print(f" {'자재':<4} | {'일반 총소요량':<12} | {'턴어라운드 소요':<14} | {'소요 변동(Δ)':<12} | {'신규발주 변동':<10} | {'조달 건전성 판정'}")
+            print('-' * 80)
+            for r in mrp_list:
+                diff_r_str = f"+{r['diff_requirement']:,}개" if r['diff_requirement'] > 0 else f"{r['diff_requirement']:,}개"
+                diff_o_str = f"+{r['diff_orders']:,}개" if r['diff_orders'] > 0 else ("0개 (변동없음)" if r['diff_orders'] == 0 else f"{r['diff_orders']:,}개")
+                print(f"  {r['material']:<3} | {r['base_requirement']:>10,}개 | {r['turnaround_requirement']:>12,}개 | {diff_r_str:>12} | {diff_o_str:>12} | {r['feasibility']}")
+            print('=' * 80)
 
     totals = (report.get('final') or {}).get('metrics')
     if totals:
-        print(f"\n[실행 결과 요약] 예상 순이익: {totals.get('profit', 0):,.0f}원 (매출: {totals.get('revenue', 0):,.0f}원 / 총비용: {totals.get('total_cost', 0):,.0f}원)")
-    csv_name = 'manual_instructions.csv' if report.get('game_inputs_ready') else 'scenario_instructions.csv'
+        print(f"\n[일반 실행 결과 요약] 예상 순이익: {totals.get('profit', 0):,.0f}원 (매출: {totals.get('revenue', 0):,.0f}원 / 총비용: {totals.get('total_cost', 0):,.0f}원)")
+
+    if turnaround_data:
+        bep = turnaround_data['bep_analysis']
+        bep_d = bep.get('bep_date') or '기간 내 미달성'
+        stab_d = bep.get('stabilization_date') or '기간 내 미달성'
+        print(f"[턴어라운드 실행 결과 요약] 최종 예상 순이익: +{bep.get('final_profit', 0):,.0f}원 | BEP 돌파: {bep_d} | 안정화: {stab_d}")
+
     print('\n' + '=' * 70)
-    print('made by kgu-kmsb07 (latest.2026.11.10.)')
-    print(f"• 지침 CSV 파일: {destination / csv_name}")
-    if html_path.exists():
+    print('made by kgu-kmsb07 (IOG 3.3 Turnaround Edition · 2026.11.12.)')
+    print(f"• [일반] 지침 CSV: {destination / 'manual_instructions_(일반).csv'}")
+    print(f"• [일반] 보고서 HTML: {(destination / 'manual_instructions_(일반).html').resolve()}")
+    if turnaround_data:
+        t_html = destination / 'manual_instructions_(턴어라운드).html'
+        t_csv = destination / 'manual_instructions_(턴어라운드).csv'
+        t_weekly_csv = destination / 'weekly_instructions_(턴어라운드).csv'
+        print(f"• [턴어라운드] 전체 지침 CSV: {t_csv}")
+        print(f"• [턴어라운드] 주간 지침 CSV (토요일 입력용): {t_weekly_csv}")
+        print(f"• [턴어라운드] 보고서 HTML: {t_html.resolve()}")
+        if args.interactive and not args.demo:
+            from result.manual_report import open_manual_report
+            opened = open_manual_report(t_html)
+            print('  → 턴어라운드 보고서 브라우저 열기 완료' if opened else '  → 브라우저 자동 열기 불가: 위 HTML 파일을 직접 열어주세요.')
+    elif html_path.exists():
         from result.manual_report import open_manual_report
-        print(f"• 최종 보고서 HTML: {html_path.resolve()}")
         if args.interactive and not args.demo:
             opened = open_manual_report(html_path)
             print('  → 브라우저 열기 요청 완료' if opened else '  → 브라우저 자동 열기 불가: 위 HTML 파일을 직접 열어주세요.')
@@ -2785,7 +2851,7 @@ def main(argv: list[str] | None = None) -> int:
         args.mode = 'run'
         args.interactive = True
         print('=' * 80)
-        print('IOG 3.2 (KGU-kmsb07, latest.2026.11.10.)')
+        print('IOG 3.3 (KGU-kmsb07, Turnaround Edition · latest.2026.11.12.)')
         print('수요예측 → 안전재고/리스크 풀링 → MRP 자재수급 → 발주·생산 스케줄링 → 청산 리포트')
         print('=' * 80)
 
@@ -2850,7 +2916,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if is_direct_run:
             print('\n' + '=' * 70)
-            print('made by kgu-kmsb07 (latest.2026.11.10.)')
+            print('made by kgu-kmsb07 (IOG 3.3 Turnaround Edition · 2026.11.12.)')
             print('프로그램 실행이 완료되었습니다.')
             print('=' * 70)
     return exit_code
