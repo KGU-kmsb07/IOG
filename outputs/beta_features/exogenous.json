@@ -6,21 +6,6 @@
       "endpoint": "https://query1.finance.yahoo.com/v8/finance/chart/KRW=X",
       "observations": [
         {
-          "date": "2016-11-14",
-          "value": 1164.4000244140625,
-          "available_at": "2016-11-15T09:00:00+09:00"
-        },
-        {
-          "date": "2016-11-15",
-          "value": 1167.760009765625,
-          "available_at": "2016-11-16T09:00:00+09:00"
-        },
-        {
-          "date": "2016-11-16",
-          "value": 1166.68994140625,
-          "available_at": "2016-11-17T09:00:00+09:00"
-        },
-        {
           "date": "2016-11-17",
           "value": 1169.0699462890625,
           "available_at": "2016-11-18T09:00:00+09:00"
@@ -13007,32 +12992,33 @@
         },
         {
           "date": "2026-11-12",
-          "value": 1335.1199951171875,
+          "value": 1336.260009765625,
           "available_at": "2026-11-13T09:00:00+09:00"
+        },
+        {
+          "date": "2026-11-13",
+          "value": 1333.780029296875,
+          "available_at": "2026-11-14T09:00:00+09:00"
+        },
+        {
+          "date": "2026-11-16",
+          "value": 1333.25,
+          "available_at": "2026-11-17T09:00:00+09:00"
+        },
+        {
+          "date": "2026-11-17",
+          "value": 1334.75,
+          "available_at": "2026-11-18T09:00:00+09:00"
         }
       ],
       "availability_basis": "FX market close + 1 day 09:00 KST",
-      "vintage_verified": false
+      "vintage_verified": false,
+      "refresh_error": "<urlopen error [Errno -3] Temporary failure in name resolution>"
     },
     "NASDAQCOM": {
       "status": "downloaded",
       "endpoint": "https://query1.finance.yahoo.com/v8/finance/chart/%5EIXIC",
       "observations": [
-        {
-          "date": "2016-11-14",
-          "value": 5218.39990234375,
-          "available_at": "2016-11-15T09:00:00+09:00"
-        },
-        {
-          "date": "2016-11-15",
-          "value": 5275.6201171875,
-          "available_at": "2016-11-16T09:00:00+09:00"
-        },
-        {
-          "date": "2016-11-16",
-          "value": 5294.580078125,
-          "available_at": "2016-11-17T09:00:00+09:00"
-        },
         {
           "date": "2016-11-17",
           "value": 5333.97021484375,
@@ -25580,32 +25566,33 @@
         },
         {
           "date": "2026-11-12",
-          "value": 25491.056640625,
+          "value": 25366.08984375,
           "available_at": "2026-11-13T09:00:00+09:00"
+        },
+        {
+          "date": "2026-11-13",
+          "value": 25136.26953125,
+          "available_at": "2026-11-14T09:00:00+09:00"
+        },
+        {
+          "date": "2026-11-16",
+          "value": 24509.759765625,
+          "available_at": "2026-11-17T09:00:00+09:00"
+        },
+        {
+          "date": "2026-11-17",
+          "value": 24247.6875,
+          "available_at": "2026-11-18T09:00:00+09:00"
         }
       ],
       "availability_basis": "US market close + 1 day 09:00 KST",
-      "vintage_verified": false
+      "vintage_verified": false,
+      "refresh_error": "<urlopen error [Errno -3] Temporary failure in name resolution>"
     },
     "VIXCLS": {
       "status": "downloaded",
       "endpoint": "https://query1.finance.yahoo.com/v8/finance/chart/%5EVIX",
       "observations": [
-        {
-          "date": "2016-11-14",
-          "value": 14.479999542236328,
-          "available_at": "2016-11-15T09:00:00+09:00"
-        },
-        {
-          "date": "2016-11-15",
-          "value": 13.369999885559082,
-          "available_at": "2016-11-16T09:00:00+09:00"
-        },
-        {
-          "date": "2016-11-16",
-          "value": 13.720000267028809,
-          "available_at": "2016-11-17T09:00:00+09:00"
-        },
         {
           "date": "2016-11-17",
           "value": 13.350000381469727,
@@ -38163,32 +38150,33 @@
         },
         {
           "date": "2026-11-12",
-          "value": 17.540000915527344,
+          "value": 18.700000762939453,
           "available_at": "2026-11-13T09:00:00+09:00"
+        },
+        {
+          "date": "2026-11-13",
+          "value": 19.299999237060547,
+          "available_at": "2026-11-14T09:00:00+09:00"
+        },
+        {
+          "date": "2026-11-16",
+          "value": 22.90999984741211,
+          "available_at": "2026-11-17T09:00:00+09:00"
+        },
+        {
+          "date": "2026-11-17",
+          "value": 25.489999771118164,
+          "available_at": "2026-11-18T09:00:00+09:00"
         }
       ],
       "availability_basis": "US market close + 1 day 09:00 KST",
-      "vintage_verified": false
+      "vintage_verified": false,
+      "refresh_error": "<urlopen error [Errno -3] Temporary failure in name resolution>"
     },
     "SOX": {
       "status": "downloaded",
       "endpoint": "https://query1.finance.yahoo.com/v8/finance/chart/%5ESOX",
       "observations": [
-        {
-          "date": "2016-11-14",
-          "value": 832.0800170898438,
-          "available_at": "2016-11-15T09:00:00+09:00"
-        },
-        {
-          "date": "2016-11-15",
-          "value": 847.9000244140625,
-          "available_at": "2016-11-16T09:00:00+09:00"
-        },
-        {
-          "date": "2016-11-16",
-          "value": 857.5499877929688,
-          "available_at": "2016-11-17T09:00:00+09:00"
-        },
         {
           "date": "2016-11-17",
           "value": 866.8400268554688,
@@ -50736,32 +50724,33 @@
         },
         {
           "date": "2026-11-12",
-          "value": 10543.0849609375,
+          "value": 10506.669921875,
           "available_at": "2026-11-13T09:00:00+09:00"
+        },
+        {
+          "date": "2026-11-13",
+          "value": 10146.3203125,
+          "available_at": "2026-11-14T09:00:00+09:00"
+        },
+        {
+          "date": "2026-11-16",
+          "value": 9610.650390625,
+          "available_at": "2026-11-17T09:00:00+09:00"
+        },
+        {
+          "date": "2026-11-17",
+          "value": 9519.3330078125,
+          "available_at": "2026-11-18T09:00:00+09:00"
         }
       ],
       "availability_basis": "US market close + 1 day 09:00 KST",
-      "vintage_verified": false
+      "vintage_verified": false,
+      "refresh_error": "<urlopen error [Errno -3] Temporary failure in name resolution>"
     },
     "KRW=X": {
       "status": "downloaded",
       "endpoint": "https://query1.finance.yahoo.com/v8/finance/chart/KRW=X",
       "observations": [
-        {
-          "date": "2016-11-14",
-          "value": 1164.4000244140625,
-          "available_at": "2016-11-15T09:00:00+09:00"
-        },
-        {
-          "date": "2016-11-15",
-          "value": 1167.760009765625,
-          "available_at": "2016-11-16T09:00:00+09:00"
-        },
-        {
-          "date": "2016-11-16",
-          "value": 1166.68994140625,
-          "available_at": "2016-11-17T09:00:00+09:00"
-        },
         {
           "date": "2016-11-17",
           "value": 1169.0699462890625,
@@ -63749,12 +63738,28 @@
         },
         {
           "date": "2026-11-12",
-          "value": 1335.1199951171875,
+          "value": 1336.260009765625,
           "available_at": "2026-11-13T09:00:00+09:00"
+        },
+        {
+          "date": "2026-11-13",
+          "value": 1333.780029296875,
+          "available_at": "2026-11-14T09:00:00+09:00"
+        },
+        {
+          "date": "2026-11-16",
+          "value": 1333.25,
+          "available_at": "2026-11-17T09:00:00+09:00"
+        },
+        {
+          "date": "2026-11-17",
+          "value": 1334.75,
+          "available_at": "2026-11-18T09:00:00+09:00"
         }
       ],
       "availability_basis": "FX market close + 1 day 09:00 KST",
-      "vintage_verified": false
+      "vintage_verified": false,
+      "refresh_error": "<urlopen error [Errno -3] Temporary failure in name resolution>"
     },
     "funding": {
       "status": "downloaded",
@@ -101379,10 +101384,86 @@
           "date": "2026-11-13",
           "value": 8.904e-05,
           "available_at": "2026-11-13T01:05:00.003000+09:00"
+        },
+        {
+          "date": "2026-11-13",
+          "value": 0.0001,
+          "available_at": "2026-11-13T09:05:00+09:00"
+        },
+        {
+          "date": "2026-11-13",
+          "value": 1.27e-05,
+          "available_at": "2026-11-13T17:05:00+09:00"
+        },
+        {
+          "date": "2026-11-14",
+          "value": 4.045e-05,
+          "available_at": "2026-11-14T01:05:00+09:00"
+        },
+        {
+          "date": "2026-11-14",
+          "value": 5.972e-05,
+          "available_at": "2026-11-14T09:05:00.004000+09:00"
+        },
+        {
+          "date": "2026-11-14",
+          "value": 4.461e-05,
+          "available_at": "2026-11-14T17:05:00.001000+09:00"
+        },
+        {
+          "date": "2026-11-15",
+          "value": 3.872e-05,
+          "available_at": "2026-11-15T01:05:00+09:00"
+        },
+        {
+          "date": "2026-11-15",
+          "value": 4.667e-05,
+          "available_at": "2026-11-15T09:05:00.002000+09:00"
+        },
+        {
+          "date": "2026-11-15",
+          "value": 2.303e-05,
+          "available_at": "2026-11-15T17:05:00+09:00"
+        },
+        {
+          "date": "2026-11-16",
+          "value": -2.47e-06,
+          "available_at": "2026-11-16T01:05:00+09:00"
+        },
+        {
+          "date": "2026-11-16",
+          "value": -1.265e-05,
+          "available_at": "2026-11-16T09:05:00+09:00"
+        },
+        {
+          "date": "2026-11-16",
+          "value": 7.17e-06,
+          "available_at": "2026-11-16T17:05:00.001000+09:00"
+        },
+        {
+          "date": "2026-11-17",
+          "value": 6.177e-05,
+          "available_at": "2026-11-17T01:05:00.004000+09:00"
+        },
+        {
+          "date": "2026-11-17",
+          "value": -5.69e-06,
+          "available_at": "2026-11-17T09:05:00+09:00"
+        },
+        {
+          "date": "2026-11-17",
+          "value": -1.24e-06,
+          "available_at": "2026-11-17T17:05:00+09:00"
+        },
+        {
+          "date": "2026-11-18",
+          "value": 3.565e-05,
+          "available_at": "2026-11-18T01:05:00+09:00"
         }
       ],
       "availability_basis": "fundingTime + 5 minutes research lag",
-      "vintage_verified": false
+      "vintage_verified": false,
+      "refresh_error": "<urlopen error [Errno -3] Temporary failure in name resolution>"
     },
     "btc_volume": {
       "status": "downloaded",
@@ -113925,17 +114006,51 @@
         },
         {
           "date": "2026-11-12",
-          "value": 7269.954395,
+          "value": 10490.82533238,
           "available_at": "2026-11-13T00:05:00+00:00"
+        },
+        {
+          "date": "2026-11-13",
+          "value": 16647.8102392,
+          "available_at": "2026-11-14T00:05:00+00:00"
+        },
+        {
+          "date": "2026-11-14",
+          "value": 16354.5408147,
+          "available_at": "2026-11-15T00:05:00+00:00"
+        },
+        {
+          "date": "2026-11-15",
+          "value": 15513.9449576,
+          "available_at": "2026-11-16T00:05:00+00:00"
+        },
+        {
+          "date": "2026-11-16",
+          "value": 13678.69500169,
+          "available_at": "2026-11-17T00:05:00+00:00"
+        },
+        {
+          "date": "2026-11-17",
+          "value": 9099.94740634,
+          "available_at": "2026-11-18T00:05:00+00:00"
         }
       ],
       "availability_basis": "UTC daily bucket end + 5 minutes research lag",
-      "vintage_verified": false
+      "vintage_verified": false,
+      "refresh_error": "<urlopen error [Errno -3] Temporary failure in name resolution>"
     }
   },
   "start": "2020-01-01",
-  "end": "2026-11-13",
-  "last_refresh_attempt_at": "2026-11-13T02:03:27.934975+09:00",
-  "refresh_failures": {},
-  "retrieved_at": "2026-11-13T02:03:27.934975+09:00"
+  "end": "2026-11-18",
+  "last_refresh_attempt_at": "2026-11-18T08:08:23.328379+09:00",
+  "refresh_failures": {
+    "DEXKOUS": "<urlopen error [Errno -3] Temporary failure in name resolution>",
+    "NASDAQCOM": "<urlopen error [Errno -3] Temporary failure in name resolution>",
+    "VIXCLS": "<urlopen error [Errno -3] Temporary failure in name resolution>",
+    "SOX": "<urlopen error [Errno -3] Temporary failure in name resolution>",
+    "KRW=X": "<urlopen error [Errno -3] Temporary failure in name resolution>",
+    "funding": "<urlopen error [Errno -3] Temporary failure in name resolution>",
+    "btc_volume": "<urlopen error [Errno -3] Temporary failure in name resolution>"
+  },
+  "retrieved_at": "2026-11-18T03:41:28.226184+09:00"
 }

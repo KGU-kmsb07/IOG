@@ -39,23 +39,40 @@ def lots(net, fixed_cost, holding_per_day):
     return result
 
 
-def poq_lots(net, fixed_cost, holding_per_day):
-    """POQ(주기발주량, Periodic Order Quantity): EOQ에서 유도된 경제적 주문주기(T* = round(EOQ/D̄)) 동안의 순소요량을 묶어 발주한다."""
+def poq_lots(net, fixed_cost, holding_per_day, *, unit_cost=0.0, cash_cap=None, max_cycle_days=None):
+    """POQ(주기발주량, Periodic Order Quantity): 실수요 발생일 평균 수요 기반 주기(T*)에 일일 현금흐름 캡(Cash Cap)을 연동해 분할 발주한다."""
     dates = sorted(net)
-    if not dates:
+    active = [v for v in net.values() if v > 0]
+    if not dates or not active:
         return []
-    avg_demand = sum(net.values()) / max(1, len(dates))
+    avg_demand = sum(active) / len(active)
     params = parameters(avg_demand, fixed_cost, holding_per_day, 0)
     cycle_days = max(1, params['POQ_days'])
+    if unit_cost > 0 and cash_cap and cash_cap > 0:
+        max_affordable_qty = max(avg_demand, (cash_cap - fixed_cost) / max(1.0, unit_cost))
+        cash_cycle = max(1, round(max_affordable_qty / avg_demand))
+        cycle_limit = max_cycle_days if (max_cycle_days and max_cycle_days > 0) else len(MATERIALS)
+        cycle_days = max(1, min(cycle_days, cash_cycle, cycle_limit))
 
     on_hand, result = 0, []
     for idx, day in enumerate(dates):
         need = net[day]
         if on_hand < need:
-            window_dates = dates[idx:idx + cycle_days]
-            bundle_qty = sum(net[d] for d in window_dates) - on_hand
-            qty = max(need - on_hand, bundle_qty)
-            result.append({'date': day, 'quantity': qty, 'poq_cycle_days': cycle_days})
+            first_need = need - on_hand
+            qty = first_need
+            for next_d in dates[idx + 1: idx + cycle_days]:
+                add_q = net[next_d]
+                if cash_cap and unit_cost > 0 and (qty + add_q) * unit_cost + fixed_cost > cash_cap:
+                    break
+                qty += add_q
+            next_active = next((d for d in dates[idx + 1:] if net[d] > 0), None)
+            result.append({
+                'date': day,
+                'quantity': qty,
+                'poq_cycle_days': cycle_days,
+                'first_day_need': first_need,
+                'next_active_date': next_active,
+            })
             on_hand += qty
         on_hand -= need
     return result

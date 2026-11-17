@@ -1,4 +1,4 @@
-"""IOG 3.3 턴어라운드(Turnaround) 의사결정지원 모듈:
+"""IOG 4.0 턴어라운드(Turnaround) 의사결정지원 모듈:
 누적 적자 및 결품 위기 극복을 위한 제품별 독립 버퍼 증량, 20대 기계 Flow Shop 재스케줄링,
 BOM 연동 MRP 자재발주 재계산, 0.00% 할인 동결 및 흑자 전환(BEP)·안정화 궤적 도출 엔진.
 """
@@ -88,6 +88,95 @@ def compute_target_safety_stock(prod: str, report: dict, rules: dict, lead_days:
     }
 
 
+def compute_bep_analysis(
+    sim: dict | None,
+    state: dict | None,
+    observed_totals: dict | None,
+    extra_orders: list | None = None,
+) -> dict:
+    """누적 실측 손익(initial_loss)과 일별 시뮬레이션 원장(ledger)으로부터 BEP 돌파 예상일 및 안정화 궤적을 계산한다."""
+    observed = observed_totals or {}
+    initial_loss = float(observed.get('profit', 0.0))
+    ledger = (sim or {}).get('ledger', [])
+
+    arrivals_by_date = {}
+    for ord_row in list(extra_orders or []) + list((state or {}).get('orders') or []):
+        arr_date = ord_row.get('arrival')
+        if arr_date:
+            arrivals_by_date.setdefault(arr_date, []).append(ord_row)
+
+    cum = initial_loss
+    trajectory = []
+    bep_date = None
+    stabilization_date = None
+
+    for row in ledger:
+        d_str = row['date']
+        rev = float(row.get('revenue', 0.0))
+        daily_prof = float(row.get('profit', 0.0))
+        cost = rev - daily_prof
+        cum += daily_prof
+
+        note = ''
+        if cum >= 0 and bep_date is None:
+            bep_date = d_str
+            note = '★ 흑자 전환(BEP) 돌파'
+        elif d_str in arrivals_by_date:
+            arr_items = arrivals_by_date[d_str]
+            big_items = [
+                f"{o.get('material', 'M')} {o.get('quantity', 0) // 1000}k"
+                for o in arr_items if o.get('quantity', 0) >= 100000
+            ]
+            if big_items:
+                note = f"대형 자재 입고비 반영: {', '.join(big_items)}"
+
+        trajectory.append({
+            'date': d_str,
+            'revenue': rev,
+            'cost': cost,
+            'daily_profit': daily_prof,
+            'cum_profit': cum,
+            'note': note,
+        })
+
+    for i, item in enumerate(trajectory):
+        if all(t['cum_profit'] >= 0 for t in trajectory[i:]):
+            stabilization_date = item['date']
+            break
+
+    plan_profit = float((sim or {}).get('totals', {}).get('profit', sum(r['daily_profit'] for r in trajectory)))
+    return {
+        'initial_loss': initial_loss,
+        'plan_profit': plan_profit,
+        'bep_date': bep_date,
+        'stabilization_date': stabilization_date,
+        'trajectory': trajectory,
+        'final_profit': cum,
+    }
+
+
+def print_bep_summary(bep_analysis: dict, label: str = '기본 계획(턴어라운드 미적용)') -> None:
+    """누적 손익 흑자 전환(BEP) 예상일 및 일별 추이를 터미널에 출력한다."""
+    init_loss = bep_analysis.get('initial_loss', 0.0)
+    plan_prof = bep_analysis.get('plan_profit', 0.0)
+    final_prof = bep_analysis.get('final_profit', init_loss)
+    bep_d = bep_analysis.get('bep_date') or '기간 내 미달성'
+    stab_d = bep_analysis.get('stabilization_date') or '기간 내 미달성'
+
+    def _fmt_signed(val: float) -> str:
+        return f"+{val:,.0f}원" if val >= 0 else f"{val:,.0f}원"
+
+    print(f"• [{label}] 손익 전환(BEP) 진단:")
+    print(
+        f"  현재 누적 {_fmt_signed(init_loss)} + 계획 기간 {_fmt_signed(plan_prof)} "
+        f"→ 종료일 예상 누적 {_fmt_signed(final_prof)}"
+    )
+    if bep_analysis.get('bep_date') and bep_analysis.get('stabilization_date') and bep_d != stab_d:
+        print(f"  최초 흑자(+) 전환 예상일: {bep_d}  |  재적자 이후 영구 흑자 안착일: {stab_d}")
+    else:
+        print(f"  최초 흑자(+) 전환 예상일: {bep_d}  |  영구 흑자 안정화일: {stab_d}")
+
+
 def prompt_turnaround_selection(report: dict, interactive: bool = True) -> dict | None:
     """사용자에게 턴어라운드 가동 여부를 명쾌하게 묻고, 수리적 동적 안전재고 결손 갭(Deficit Gap) 기반 플랜을 도출한다."""
     rules = report.get('rules') or {}
@@ -95,6 +184,14 @@ def prompt_turnaround_selection(report: dict, interactive: bool = True) -> dict 
     inventory = state.get('inventory', {})
     p1_stock = int(inventory.get('P1', 0))
     p2_stock = int(inventory.get('P2', 0))
+
+    final_block = report.get('final') or {}
+    base_sim = final_block.get('simulation') or {}
+    base_orders = final_block.get('orders') or []
+    daily_sim = base_sim.get('daily') or []
+    has_full_day1 = bool(daily_sim and 'production' in daily_sim[0])
+    p1_day1 = int(daily_sim[0].get('closing', {}).get('P1', p1_stock)) if has_full_day1 else p1_stock
+    p2_day1 = int(daily_sim[0].get('closing', {}).get('P2', p2_stock)) if has_full_day1 else p2_stock
 
     p1_ss = compute_target_safety_stock('P1', report, rules)
     p2_ss = compute_target_safety_stock('P2', report, rules)
@@ -105,76 +202,90 @@ def prompt_turnaround_selection(report: dict, interactive: bool = True) -> dict 
     observed = report.get('observed_totals', {})
     cum_loss = observed.get('profit', 0)
     loss_str = f"{cum_loss:,.0f}원" if cum_loss < 0 else f"+{cum_loss:,.0f}원"
+    base_bep = compute_bep_analysis(base_sim, state, observed, base_orders)
+    report['bep_analysis'] = base_bep
+
+    def _fg_note(cur_s: int, day1_s: int, target_s: int) -> str:
+        if not has_full_day1 or day1_s == cur_s:
+            return ''
+        if cur_s >= target_s > day1_s:
+            return f' (당일 기말 {day1_s:,}개 · 일반계획은 원자재 버퍼로 대체)'
+        return f' (당일 기말 {day1_s:,}개)'
 
     print("\n" + "=" * 70)
-    print(f"★ [IOG 3.3 턴어라운드 SCM 수리 진단] 현재 누적 손익: {loss_str}")
-    print(f"• Newsvendor 최적 서비스 수준: CR = {p1_ss['cr']*100:.1f}% (품절비 {p1_ss['cu']:.0f}원 / 보관비 {p1_ss['co']:.0f}원) → Z* = {p1_ss['z_value']:.3f}")
-    print(f"• P1 (삼성전자) : 재고 {p1_stock:,}개 | 목표 안전쿠션 SS*={p1_ss['target_ss']:,}개 ({p1_ss['target_jobs']} Jobs)")
-    if p1_gap > 0:
-        print(f"  → [신속 복원 긴급 대상]")
-    else:
-        print(f"  → [정상 상태]")
+    print(f"[Turnaround] 현재 누적 손익: {loss_str}")
+    p1_extra = _fg_note(p1_stock, p1_day1, p1_ss['target_ss'])
+    p1_status = '[신속 복원 대상]' if p1_gap > 0 else '[정상]'
+    print(f"• P1 (삼성전자) : 재고 {p1_stock:,}개{p1_extra} / 목표 {p1_ss['target_ss']:,}개 → {p1_status}")
 
-    print(f"• P2 (비트코인) : 재고 {p2_stock:,}개 | 목표 안전쿠션 SS*={p2_ss['target_ss']:,}개 ({p2_ss['target_jobs']} Jobs)")
-    if p2_gap > 0:
-        print(f"  → [신속 복원 긴급 대상]")
-    else:
-        print(f"  → [정상 상태]")
+    p2_extra = _fg_note(p2_stock, p2_day1, p2_ss['target_ss'])
+    p2_status = '[신속 복원 대상]' if p2_gap > 0 else '[정상]'
+    print(f"• P2 (비트코인) : 재고 {p2_stock:,}개{p2_extra} / 목표 {p2_ss['target_ss']:,}개 → {p2_status}")
+    print_bep_summary(base_bep, label='기본 계획 · 턴어라운드 미적용 기준')
     print("=" * 70)
 
-    # 기본값: P1 목표 안전쿠션 20,000개 결손 충전
-    default_config = {
-        'enabled': True,
-        'products': ['P1'],
-        'buffer_jobs': {'P1': p1_ss['target_jobs'], 'P2': 0},
-        'buffer_units': {'P1': p1_ss['target_ss'], 'P2': 0},
-        'ss_info': {'P1': p1_ss, 'P2': p2_ss},
-        'intensity_label': f"P1 동적 신속 복원 (목표 안전쿠션 {p1_ss['target_ss']:,}개 결손 충전 후 0 Jobs 자동 수렴)",
-    }
+    if p1_gap > 0 and p2_gap > 0:
+        rec_turn = 3
+    elif p1_gap > 0:
+        rec_turn = 1
+    elif p2_gap > 0:
+        rec_turn = 2
+    else:
+        rec_turn = 4
 
-    if not interactive:
-        return default_config
-
-    print("\n▶ [동적 턴어라운드] SCM 수리적 결손 갭(Deficit Gap) 기반 일별 동적 복원 플랜을 가동하시겠습니까?")
-    print("  1. P1만 동적 신속 복원 가동 (추천 · Enter)")
-    print("  2. P2만 동적 신속 복원 가동")
-    print("  3. P1 & P2 둘 다 동시 동적 복원 가동")
-    print("  4. 턴어라운드 미적용 (일반 보고서만 단독 생성)")
-
-    try:
-        user_choice = input("선택 (1~4, 기본 1): ").strip()
-    except (EOFError, KeyboardInterrupt):
-        user_choice = "1"
-
-    if not user_choice or user_choice == "1":
-        print(f"  → [P1 동적 신속 복원 가동] P1 결손 갭 {p1_gap:,}개 자동 충전 및 자가 수렴 모드 돌입!")
-        return default_config
-    elif user_choice == "2":
-        print(f"  → [P2 동적 신속 복원 가동] P2 결손 갭 {p2_gap:,}개 자동 충전 모드 돌입!")
-        return {
+    option_configs = {
+        "1": {
+            'enabled': True,
+            'products': ['P1'],
+            'buffer_jobs': {'P1': p1_ss['target_jobs'], 'P2': 0},
+            'buffer_units': {'P1': p1_ss['target_ss'], 'P2': 0},
+            'ss_info': {'P1': p1_ss, 'P2': p2_ss},
+            'intensity_label': f"P1 동적 신속 복원 (목표 안전쿠션 {p1_ss['target_ss']:,}개 결손 충전 후 0 Jobs 자동 수렴)",
+        },
+        "2": {
             'enabled': True,
             'products': ['P2'],
             'buffer_jobs': {'P1': 0, 'P2': p2_ss['target_jobs']},
             'buffer_units': {'P1': 0, 'P2': p2_ss['target_ss']},
             'ss_info': {'P1': p1_ss, 'P2': p2_ss},
             'intensity_label': f"P2 동적 신속 복원 (목표 안전쿠션 {p2_ss['target_ss']:,}개 결손 충전 후 0 Jobs 자동 수렴)",
-        }
-    elif user_choice == "3":
-        print("  → [P1 & P2 동시 동적 복원 가동] 양방향 안전쿠션 동적 충전 모드 돌입!")
-        return {
+        },
+        "3": {
             'enabled': True,
             'products': ['P1', 'P2'],
             'buffer_jobs': {'P1': p1_ss['target_jobs'], 'P2': p2_ss['target_jobs']},
             'buffer_units': {'P1': p1_ss['target_ss'], 'P2': p2_ss['target_ss']},
             'ss_info': {'P1': p1_ss, 'P2': p2_ss},
             'intensity_label': 'P1 & P2 동시 동적 복원 (양방향 안전쿠션 결손 갭 동적 충전)',
-        }
-    elif user_choice == "4":
-        print("  → 턴어라운드 플랜 생성을 건너뜁니다. (일반 보고서만 단독 생성)")
-        return None
+        },
+        "4": None,
+    }
+
+    if not interactive:
+        return option_configs[str(rec_turn)]
+
+    rec_tags = {n: (' (추천)' if n == rec_turn else '') for n in (1, 2, 3, 4)}
+    print("\n▶ [동적 턴어라운드] 일별 동적 복원 가동하시겠습니까?")
+    print(f"  1. P1만 동적 신속 복원 가동{rec_tags[1]}")
+    print(f"  2. P2만 동적 신속 복원 가동{rec_tags[2]}")
+    print(f"  3. P1 & P2 둘 다 동시 동적 복원 가동{rec_tags[3]}")
+    print(f"  4. 턴어라운드 미적용 (일반 보고서만 단독 생성){rec_tags[4]}")
+
+    try:
+        user_choice = input(f"선택 (1~4 / Enter={rec_turn}번 (추천)): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        user_choice = str(rec_turn)
+
+    selected_key = user_choice if user_choice in option_configs else str(rec_turn)
+    if selected_key == "1":
+        print(f"  → [P1 동적 신속 복원 가동] P1 결손 {p1_gap:,}개 자동 복원 시작")
+    elif selected_key == "2":
+        print(f"  → [P2 동적 신속 복원 가동] P2 결손 {p2_gap:,}개 자동 복원 시작")
+    elif selected_key == "3":
+        print("  → [P1 & P2 동시 동적 복원 가동] 양방향 안전쿠션 자동 복원 시작")
     else:
-        print("  → [기본 선택 적용] P1 동적 신속 복원 모드로 진행합니다.")
-        return default_config
+        print("  → 턴어라운드 미적용 (일반 보고서 단독 생성)")
+    return option_configs[selected_key]
 
 
 def derive_turnaround_plan(report: dict, config: dict, rules: dict, calendar, tables: dict) -> dict:
@@ -188,10 +299,14 @@ def derive_turnaround_plan(report: dict, config: dict, rules: dict, calendar, ta
 
     # 1. 생산 계획 증량 및 20대 기계 Flow Shop 재스케줄링 (일별 동적 안전쿠션 결손 갭 자가 수렴 엔진)
     turnaround_production = deepcopy(base_final['production'])
-    plan_start = context.get('plan_start') or state.get('date') or str(date.today())
+    plan_start = state.get('date') or context.get('plan_start') or str(date.today())
     committed_dates = {r['date'] for r in state.get('production', [])}
 
     demand = base_final.get('demand') or report.get('selected_base_demand', {})
+    salvage_zero = all(float(v) == 0.0 for v in rules.get('salvage', {}).values())
+    min_normal_lead = min(int(rules['lead'][m].get('normal', min(rules['lead'][m].values()))) for m in MATERIALS)
+    raw_endgame = context.get('endgame_date')
+    endgame_dt = parse_date(str(raw_endgame)[:10]) if raw_endgame else None
 
     for prod in config['products']:
         ss_info = (config.get('ss_info') or {}).get(prod)
@@ -217,54 +332,69 @@ def derive_turnaround_plan(report: dict, config: dict, rules: dict, calendar, ta
             max_single_surge = ss_info.get('target_jobs', 20)
 
         cap_daily_jobs = rules.get('max_jobs', 500)
+        prod_dates = sorted(demand.get(prod, {}).keys())
 
-        # 일별 동적 결손 갭(Deficit Gap) 추적 및 증량
-        for row in editable_rows:
+        # 일별 동적 결손 갭(Deficit Gap) 추적 및 종료 전 잔존가치 v=0 자동 소진(Tapering)
+        for idx, row in enumerate(editable_rows):
             d_str = row['date']
+            next_row_date = editable_rows[idx + 1]['date'] if idx + 1 < len(editable_rows) else None
+            horizon_need = sum(
+                float(demand.get(prod, {}).get(d, 0.0))
+                for d in prod_dates
+                if d >= d_str and (next_row_date is None or d < next_row_date)
+            )
             d_demand = float(demand.get(prod, {}).get(d_str, 0.0))
             base_jobs = row['jobs']
             base_qty = base_jobs * items_per_job
 
-            # 당일 증량 전 예상 기말 재고
-            proj_closing_before = current_stock + base_qty - d_demand
-
-            # 목표 안전쿠션(target_ss) 대비 결손 갭(Deficit Gap)
-            deficit = max(0.0, float(target_ss) - proj_closing_before)
-            needed_jobs = math.ceil(deficit / items_per_job) if deficit > 0 else 0
-
-            # 가용 설비 및 일일 급증 한도 반영
-            max_avail = max(0, cap_daily_jobs - base_jobs)
-            add_jobs = min(max_single_surge, max_avail, needed_jobs)
-            new_jobs = base_jobs + add_jobs
+            in_endgame_taper = (
+                salvage_zero
+                and endgame_dt is not None
+                and (endgame_dt - parse_date(d_str)).days < min_normal_lead
+            )
+            if in_endgame_taper:
+                needed_qty = max(0.0, horizon_need - current_stock)
+                new_jobs = min(cap_daily_jobs, math.ceil(needed_qty / items_per_job)) if needed_qty > 0 else 0
+            else:
+                # 당일 증량 전 예상 기말 재고
+                proj_closing_before = current_stock + base_qty - d_demand
+                # 목표 안전쿠션(target_ss) 대비 결손 갭(Deficit Gap)
+                deficit = max(0.0, float(target_ss) - proj_closing_before)
+                needed_jobs = math.ceil(deficit / items_per_job) if deficit > 0 else 0
+                max_avail = max(0, cap_daily_jobs - base_jobs)
+                add_jobs = min(max_single_surge, max_avail, needed_jobs)
+                new_jobs = base_jobs + add_jobs
 
             row['jobs'] = new_jobs
             row['quantity'] = new_jobs * items_per_job
 
-            # 당일 실제 기말 재고 갱신 (다음 거래일로 이월)
+            # 다음 생산 행 전까지 잔여 수량 반영
             actual_produced = new_jobs * items_per_job
-            current_stock = max(0.0, current_stock + actual_produced - d_demand)
+            current_stock = max(0.0, current_stock + actual_produced - horizon_need)
 
             # 20대 기계 Flow Shop 재스케줄링 (NEH 등)
-            day = parse_date(row['date'])
-            weekday_str = WEEKDAYS[day.weekday()]
-            day_table = tables[prod][weekday_str]
-
-            seq_strat = decisions.get(f'production.{prod}', 'daily:neh').split(':')[-1]
-            seq_res = lot_sizing.sequence_jobs(day_table, new_jobs, seq_strat)
-            row['sequence'] = seq_res['sequence']
-            row['makespan'] = seq_res['makespan']
+            if new_jobs > 0:
+                day = parse_date(row['date'])
+                weekday_str = WEEKDAYS[day.weekday()]
+                day_table = tables[prod][weekday_str]
+                seq_strat = decisions.get(f'production.{prod}', 'daily:neh').split(':')[-1]
+                seq_res = lot_sizing.sequence_jobs(day_table, new_jobs, seq_strat)
+                row['sequence'] = seq_res['sequence']
+                row['makespan'] = seq_res['makespan']
+            else:
+                row['sequence'] = []
+                row['makespan'] = 0
 
     # 2. 가격 할인 0.00% 강제 고정 (정가 판매로 단가 마진 극대화)
     turnaround_discounts = {}
     for p in PRODUCTS:
         turnaround_discounts[p] = {d: 0.0 for d in base_final.get('discounts', {}).get(p, {})}
 
-    # 3. BOM 연동 MRP 자재발주 재계산 및 일반 vs 턴어라운드 오차 대조표 산출
+    # 3. BOM 연동 MRP 자재발주 재계산 (완제품 안전쿠션과 원자재 안전재고 이중 버퍼링 제거 + 기말 자동 소진)
     demand = base_final.get('demand') or report.get('selected_base_demand', {})
     sample_prod = 'P1' if 'P1' in demand and demand['P1'] else 'P2'
     dates = [parse_date(d) for d in sorted(demand[sample_prod].keys())]
-    
-    # MRP 소요량 및 주문량 산출: 3단계(재고)에서 확정된 원자재 안전재고 버퍼(buffer)를 온전히 계승
+
     selected_inv_id = decisions.get('inventory')
     selected_buffer = {m: 0 for m in MATERIALS}
     for c in report.get('comparisons', {}).get('inventory', []):
@@ -272,8 +402,23 @@ def derive_turnaround_plan(report: dict, config: dict, rules: dict, calendar, ta
             selected_buffer = c.get('buffer', selected_buffer)
             break
 
-    req_base = mrp.requirements(base_final['production'], state, dates, rules, selected_buffer)
-    req = mrp.requirements(turnaround_production, state, dates, rules, selected_buffer)
+    fg_target_units = {
+        p: (
+            (config.get('buffer_units') or {}).get(p)
+            or ((config.get('ss_info') or {}).get(p) or compute_target_safety_stock(p, report, rules))['target_ss']
+        )
+        for p in config['products']
+    }
+    effective_buffer = {
+        m: max(
+            0,
+            int(selected_buffer.get(m, 0)) - sum(int(rules['bom'][p][m]) * int(fg_target_units[p]) for p in config['products']),
+        )
+        for m in MATERIALS
+    }
+
+    req_base = mrp.requirements(base_final['production'], state, dates, rules, selected_buffer, release_at_end=True)
+    req = mrp.requirements(turnaround_production, state, dates, rules, effective_buffer, release_at_end=True)
     lot_method = (selected_inv_id or 'eoq.newsvendor').split('.')[0]
     receipts = mrp.receipt_lots(req, state, rules, lot_method)
     
@@ -321,7 +466,7 @@ def derive_turnaround_plan(report: dict, config: dict, rules: dict, calendar, ta
             'feasibility': feasibility,
         })
 
-    # 4. 일별 손익 재시뮬레이션
+    # 4. 일별 손익 재시뮬레이션 (자재 제약으로 실행 불가 시 안전재고 버퍼를 반영해 자동 보정)
     sim = simulate(
         state,
         demand,
@@ -332,55 +477,45 @@ def derive_turnaround_plan(report: dict, config: dict, rules: dict, calendar, ta
         tables=tables,
         discounts=turnaround_discounts,
     )
-    
+    if sim['status'] != 'feasible':
+        repaired = lot_sizing.repair_plan(
+            turnaround_production,
+            state,
+            demand,
+            rules,
+            calendar,
+            tables,
+            buffer=effective_buffer,
+            method=lot_method,
+            allow_urgent=ordering_id != 'normal_only',
+            discounts=turnaround_discounts,
+            procurement_method=ordering_id,
+            release_at_end=True,
+        )
+        if repaired['status'] == 'feasible':
+            turnaround_production = repaired['production']
+            turnaround_orders = repaired['orders']
+            sim = repaired['simulation']
+            req = repaired['requirements']
+            receipts = repaired['receipts']
+            turnaround_mrp_tables = mrp.build_mrp_balance_tables(req, receipts, turnaround_orders, state, rules)
+            for row, comp in zip(turnaround_mrp_tables.values(), mrp_comparison):
+                m_key = row['material']
+                b_ord = sum(o['quantity'] for o in base_orders if o['material'] == m_key)
+                t_ord = sum(o['quantity'] for o in turnaround_orders if o['material'] == m_key)
+                t_req = sum(req['gross'][m_key].values())
+                comp.update(
+                    turnaround_requirement=t_req,
+                    diff_requirement=t_req - comp['base_requirement'],
+                    turnaround_orders=t_ord,
+                    diff_orders=t_ord - b_ord,
+                )
+
     labor_breakdown = endgame_optimization.makespan_labor_breakdown(turnaround_production, rules)
 
     # 5. BEP(흑자 전환일) 및 영구 안정화 궤적 분석
     observed = report.get('observed_totals', {})
-    initial_loss = observed.get('profit', 0)
-    
-    cum = initial_loss
-    trajectory = []
-    bep_date = None
-    stabilization_date = None
-
-    # 일자별 입고 예정 자재 파악 (주석 및 주요 이벤트 표시용)
-    arrivals_by_date = {}
-    for ord_row in (turnaround_orders + (state.get('orders') or [])):
-        arr_date = ord_row.get('arrival')
-        if arr_date:
-            arrivals_by_date.setdefault(arr_date, []).append(ord_row)
-    
-    for row in sim.get('ledger', []):
-        d_str = row['date']
-        rev = row.get('revenue', 0)
-        daily_prof = row.get('profit', 0)
-        cost = rev - daily_prof
-        cum += daily_prof
-        
-        note = ''
-        if cum >= 0 and bep_date is None:
-            bep_date = d_str
-            note = '★ 흑자 전환(BEP) 돌파'
-        elif d_str in arrivals_by_date:
-            arr_items = arrivals_by_date[d_str]
-            big_items = [f"{o.get('material', 'M')} {o.get('quantity', 0)//1000}k" for o in arr_items if o.get('quantity', 0) >= 100000]
-            if big_items:
-                note = f"대형 자재 입고비 반영: {', '.join(big_items)}"
-            
-        trajectory.append({
-            'date': d_str,
-            'revenue': rev,
-            'cost': cost,
-            'daily_profit': daily_prof,
-            'cum_profit': cum,
-            'note': note,
-        })
-
-    for i, item in enumerate(trajectory):
-        if all(t['cum_profit'] >= 0 for t in trajectory[i:]):
-            stabilization_date = item['date']
-            break
+    bep_analysis = compute_bep_analysis(sim, state, observed, turnaround_orders)
 
     turnaround_final = {
         'production': turnaround_production,
@@ -397,13 +532,7 @@ def derive_turnaround_plan(report: dict, config: dict, rules: dict, calendar, ta
         'final': turnaround_final,
         'mrp_comparison': mrp_comparison,
         'mrp_balance_tables': turnaround_mrp_tables,
-        'bep_analysis': {
-            'initial_loss': initial_loss,
-            'bep_date': bep_date,
-            'stabilization_date': stabilization_date,
-            'trajectory': trajectory,
-            'final_profit': cum,
-        },
+        'bep_analysis': bep_analysis,
     }
 
 
@@ -456,7 +585,7 @@ def render_turnaround_card_html(turnaround_data: dict) -> str:
 <div class="turnaround-hero-card" style="background:#ffffff;border:2px solid #08766c;border-radius:10px;padding:24px;margin-bottom:24px;box-shadow:0 4px 14px rgba(8,118,108,0.08);">
   <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e2e8f0;padding-bottom:14px;margin-bottom:18px;">
     <div>
-      <span style="background:#e6f4f2;color:#08766c;font-weight:700;font-size:12px;padding:4px 10px;border-radius:6px;letter-spacing:0.05em;">IOG 3.3 TURNAROUND ROADMAP</span>
+      <span style="background:#e6f4f2;color:#08766c;font-weight:700;font-size:12px;padding:4px 10px;border-radius:6px;letter-spacing:0.05em;">IOG 4.0 TURNAROUND ROADMAP</span>
       <h2 style="margin:6px 0 0;font-size:22px;color:#0f2d2e;">턴어라운드 흑자 로드맵 & 누적 손익 안정화 분석</h2>
     </div>
     <div style="text-align:right;">

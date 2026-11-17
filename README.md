@@ -1,11 +1,11 @@
-# IOG 3.3 (Turnaround Edition)
+# IOG 4.0 (Turnaround Edition)
 
 `IOG.py`는 산업 최적화 대회(IOG) 및 SCM 의사결정을 위한 통합 엔지니어링 시스템입니다.  
 **수요예측 → 자재 MRP → MILP 발주 → 20대 기계 Flow Shop 스케줄링 → 가격할인 → Endgame 청산 → 턴어라운드(Turnaround DSS)**의 전 과정을 완전 자동화하여 최적 실행 지시서와 인터랙티브 감사 리포트를 발행합니다.
 
 ---
 
-## 🗺️ IOG 3.3 전체 프로그램 실행 전개도 (Program Execution Flowchart)
+## 🗺️ IOG 4.0 전체 프로그램 실행 전개도 (Program Execution Flowchart)
 
 ```mermaid
 flowchart TD
@@ -136,7 +136,7 @@ flowchart TD
 # 1. 의존 패키지 설치
 pip install -r requirements.txt
 
-# 2. IOG 3.3 실행 (대화형 모드)
+# 2. IOG 4.0 실행 (대화형 모드)
 python3 -B IOG.py
 
 # 3. 단위 테스트 검증 (14개 항목)

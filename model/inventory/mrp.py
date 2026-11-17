@@ -18,10 +18,17 @@ def receipt_lots(req, state, rules, method='lfl'):
         if method == 'lfl':
             rows = [{'date': d, 'quantity': q} for d, q in req['net'][material].items() if q]
         elif method == 'poq':
+            setup_sum = sum(float(v) for v in rules['setup'].values())
+            reg_line_labor = (float(rules['regular_capacity']) / 100.0) * float(rules['labor_per_100'])
+            cash_cap = setup_sum + len(MATERIALS) * reg_line_labor
+            min_normal_lead = min(int(rules['lead'][m]['normal']) for m in MATERIALS)
             rows = eoq_rop.poq_lots(
                 req['net'][material],
                 rules['order_cost'][material]['normal'],
                 rules['material_holding'][material],
+                unit_cost=float(rules['unit_cost'][material]['normal']),
+                cash_cap=cash_cap,
+                max_cycle_days=min_normal_lead,
             )
         elif method == 'rop':
             rows = eoq_rop.rop_lots(req['gross'][material], state, material, rules, req['buffer'][material])
@@ -41,7 +48,7 @@ def receipt_lots(req, state, rules, method='lfl'):
     return receipts
 
 
-def requirements(production, state, dates, rules, buffer=None):
+def requirements(production, state, dates, rules, buffer=None, *, release_at_end=False):
     """생산계획으로부터 BOM(M1=1·P1, M2=2·P1+2·P2, M3=1·P2) 총소요량(GR)과 순소요량(Net)을 전개한다."""
     buffer = buffer or {m: 0 for m in MATERIALS}
     gross = {m: {str(d): 0 for d in dates} for m in MATERIALS}
@@ -59,8 +66,17 @@ def requirements(production, state, dates, rules, buffer=None):
     stockout_warnings = {m: [] for m in MATERIALS}
 
     offset = 0 if rules['receipt_before_production'] else 1
+    min_normal_lead = min(int(rules['lead'][m].get('normal', min(rules['lead'][m].values()))) for m in MATERIALS)
+    salvage_zero = all(float(v) == 0.0 for v in rules.get('salvage', {}).values())
+    use_taper = bool(release_at_end and salvage_zero and dates)
+    last_ds = str(dates[-1]) if dates else state['date']
+    taper_until = str(date.fromisoformat(last_ds) - timedelta(days=min_normal_lead)) if use_taper else last_ds
     safety_from = {
-        m: str(date.fromisoformat(state['date']) + timedelta(days=min(rules['lead'][m].values()) + offset))
+        m: str(date.fromisoformat(state['date']) + timedelta(days=int(rules['lead'][m].get('normal', min(rules['lead'][m].values()))) + offset))
+        for m in MATERIALS
+    }
+    safety_until = {
+        m: (taper_until if (use_taper and taper_until >= safety_from[m]) else last_ds)
         for m in MATERIALS
     }
     for m in MATERIALS:
@@ -80,7 +96,7 @@ def requirements(production, state, dates, rules, buffer=None):
             if raw_stock < 0:
                 stockout_warnings[m].append({'date': ds, 'material': m, 'deficit_oh': raw_stock})
 
-            target = buffer.get(m, 0) if ds >= safety_from[m] else 0
+            target = buffer.get(m, 0) if safety_from[m] <= ds <= safety_until[m] else 0
             short = max(0, gross[m][ds] + target - stock)
             net[m][ds] = short
             stock += short - gross[m][ds]
@@ -95,6 +111,8 @@ def requirements(production, state, dates, rules, buffer=None):
         'projected_with_planned_receipts': balances,
         'buffer': buffer,
         'safety_replenishment_from': safety_from,
+        'safety_replenishment_until': safety_until,
+        'release_at_end': use_taper,
     }
 
 

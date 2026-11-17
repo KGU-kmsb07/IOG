@@ -1,4 +1,4 @@
-"""IOG 3.2 화이트박스 파이프라인
+"""IOG 4.0 화이트박스 파이프라인
 """
 
 import argparse
@@ -71,7 +71,7 @@ def ensure_network_alive(enforce: bool = True) -> None:
 
 
 def _prompt_numeric_choice(interactive: bool, prompt_text: str, valid_numbers: tuple[int, ...] = (1, 2), default: int = 1) -> int:
-    """모든 사용자 입력을 1부터 시작하는 숫자(1, 2...)로 통일하여 입력받는다 (Enter = 1번 최적값)."""
+    """모든 사용자 입력을 1부터 시작하는 숫자(1, 2...)로 통일하여 입력받는다 (Enter = 기본 추천값)."""
     if not interactive:
         return default
     valid_strs = {str(n): n for n in valid_numbers}
@@ -84,53 +84,7 @@ def _prompt_numeric_choice(interactive: bool, prompt_text: str, valid_numbers: t
             return default
         if raw in valid_strs:
             return valid_strs[raw]
-        print(f'  [입력 오류] 선택 가능한 번호({", ".join(map(str, valid_numbers))})를 입력하거나 Enter(추천 {default}번)를 누르세요.')
-
-
-def prompt_upfront_settings(interactive: bool, days_to_end: int = 999) -> dict:
-    """시장 데이터 로드 직후(수요예측 전) 안전재고·긴급발주·Endgame 활성화 여부를 선행 입력받는다."""
-    is_endgame_window = days_to_end <= 8
-    default_eg = 2 if is_endgame_window else 1
-    print_box(
-        '[선행 운영 파라미터 설정] 수요예측 전 핵심 운영 기준 확정 (번호 입력 / Enter = 추천 선택)',
-        [
-            '1) 안전재고(Safety Stock) : 1. 뉴스벤더 안전재고 적용 (추천 · Enter)  |  2. 안전재고 미적용',
-            '2) 긴급발주(M2 2일 조달)  : 1. 긴급발주 허용 (추천 · Enter)          |  2. 긴급주문 비허용',
-            f'3) Endgame(종료 8일전 청산): 1. Endgame 비활성화{" (추천 · Enter)" if default_eg == 1 else ""}  |  2. Endgame 활성화 (종료 8일 전 확실 시{" · 추천 · Enter" if default_eg == 2 else ""})',
-            f'   ※ 현재 게임 종료일까지 잔여 일수: {days_to_end}일 ({"종료 8일 이내 → 2번 활성화 추천" if is_endgame_window else "정상 운영 구간 → 1번 비활성화 추천"})',
-        ],
-    )
-    ss_choice = _prompt_numeric_choice(
-        interactive,
-        '▶ [선행 설정 1/3] 안전재고 활성화하시겠습니까? (1: 적용 [추천·Enter] / 2: 미적용): ',
-        (1, 2),
-        default=1,
-    )
-    urgent_choice = _prompt_numeric_choice(
-        interactive,
-        '▶ [선행 설정 2/3] 긴급발주(M2 2일) 허용하시겠습니까? (1: 허용 [추천·Enter] / 2: 긴급주문 비허용): ',
-        (1, 2),
-        default=1,
-    )
-    eg_choice = _prompt_numeric_choice(
-        interactive,
-        f'▶ [선행 설정 3/3] Endgame 모드 선택 (1: Endgame 비활성화 / 2: Endgame 활성화(종료 8일전 확실) [Enter={default_eg}번]): ',
-        (1, 2),
-        default=default_eg,
-    )
-    settings = {
-        'use_safety_stock': ss_choice == 1,
-        'allow_urgent': urgent_choice == 1,
-        'enable_endgame': eg_choice == 2,
-        'choices_raw': {'safety_stock': ss_choice, 'urgent_order': urgent_choice, 'endgame': eg_choice},
-    }
-    print(
-        f"  ✓ 선행 설정 확정: 안전재고={'적용(1번)' if settings['use_safety_stock'] else '미적용(2번)'} | "
-        f"긴급발주={'허용(1번)' if settings['allow_urgent'] else '긴급주문 비허용(2번)'} | "
-        f"Endgame={'활성화(2번)' if settings['enable_endgame'] else '비활성화(1번)'}",
-        flush=True,
-    )
-    return settings
+        print(f'  [입력 오류] 선택 가능한 번호({", ".join(map(str, valid_numbers))})를 입력하거나 Enter={default}번 (추천)을 누르세요.')
 
 
 def prompt_lookup_months(interactive: bool, default_months: int = 12) -> tuple[int, int]:
@@ -139,7 +93,7 @@ def prompt_lookup_months(interactive: bool, default_months: int = 12) -> tuple[i
         return default_months, default_months * 30
     while True:
         try:
-            raw = input(f'\n▶ [모듈 1] 수요예측 조회 기간(개월 수, 1 이상 정수 입력 / Enter={default_months}개월 추천): ').strip()
+            raw = input(f'\n▶ [수요예측] 조회 기간(개월 수, 1 이상 정수 입력 / Enter={default_months}개월 (추천)): ').strip()
         except EOFError:
             return default_months, default_months * 30
         if not raw:
@@ -293,8 +247,8 @@ def editable_planning_state(state):
 
 
 def state_planning_context(context, state, *, next_week=True):
-    day = parse_date(state['date'])
-    if day >= context.as_of.date():
+    day = parse_date(state.get('system_date') or state['date'])
+    if day == context.as_of.date():
         return context, None
     review = {
         'requested_as_of': context.as_of.isoformat(),
@@ -353,11 +307,12 @@ def strategy_label(identifier):
         'normal': '정규분포 안전재고',
         'normal_service_level': '정규분포 서비스수준 안전재고',
         'normal_only': '긴급주문 비허용',
-        'mixed': '일반+긴급 혼합 발주',
+        'mixed': '한 번에 주문 · 리드타임 역산 일괄 조달',
         'urgent_m2': 'M2 긴급발주 우선',
         'milp': '혼합 정수 선형 계획법',
         'milp.procurement': '혼합 정수 선형 계획법 발주 최적화',
-        'supply_replan': '자재 수급 연동 생산·발주 동기화',
+        'supply_replan': '한 번에 주문 · 자재 수급 연동 일괄 조달',
+        'staggered': '분할 주문 · 도착일 분산 분할 조달',
         'keep': 'Endgame 비활성화 (기존 생산·발주 유지)',
         'endgame_profit_max': 'Endgame 활성화 (종료 8일 전 잔여자재 소진 · 신규발주 차단)',
         'no_new_orders': 'Endgame 활성화 (신규 발주 중단 · 잔여자재 소진)',
@@ -382,9 +337,9 @@ def strategy_label(identifier):
     elif base.split('.')[0] in ('lfl', 'eoq', 'poq', 'rop', 'ww'):
         description = ' / '.join(descriptions.get(part, part) for part in base.split('.'))
     elif base.startswith('schedule.endgame_zero_clearance.'):
-        description = 'Endgame 기말 재고 0(오링) 소진 할인 · ' + ('생산·발주 재조정' if base.endswith('.replan') else '기본 계획 유지')
+        description = '최적 할인 적용 · Endgame 기말 재고 0(오링) 소진' + (' (생산재조정)' if base.endswith('.replan') else ' (기본 계획 유지)')
     elif base.startswith('schedule.'):
-        description = '피크 구간 할인 일정 · ' + ('생산·발주 재조정' if base.endswith('.replan') else '기본 계획 유지')
+        description = '최적 할인 적용 · 스케줄 자동 최적화' + (' (생산재조정)' if base.endswith('.replan') else ' (기본 계획 유지)')
     elif base.startswith('ordering.'):
         description = '선택 발주 방식 재계산 · ' + descriptions.get(base.split('.', 1)[1], base)
     elif base.startswith('continuous.'):
@@ -395,7 +350,7 @@ def strategy_label(identifier):
         description = descriptions.get(base)
     if variants:
         description = (description or base) + ' + ' + ', '.join(descriptions.get(v, v) for v in variants.split(','))
-    return f'{identifier}({description})' if description else identifier
+    return f'{description} ({identifier})' if description else identifier
 
 
 class Decisions:
@@ -455,6 +410,24 @@ class Decisions:
         )
         maximize = metric_key == 'profit'
 
+        def tie_key(c):
+            m = c.get('metrics', {})
+            if stage.startswith('demand.'):
+                v1, v2 = m.get('RMSE'), m.get('WAPE')
+                return (
+                    v1 if isinstance(v1, (int, float)) and math.isfinite(v1) else math.inf,
+                    v2 if isinstance(v2, (int, float)) and math.isfinite(v2) else math.inf,
+                )
+            if stage in ('inventory', 'ordering'):
+                return (int(m.get('new_order_loss_days', 0)), float(m.get('max_daily_order_pay', 0.0)))
+            if stage.startswith('production.'):
+                ms = m.get('makespan_sum')
+                return (ms if isinstance(ms, (int, float)) and math.isfinite(ms) else math.inf,)
+            if stage in ('discount', 'endgame'):
+                rem = c.get('remaining_inventory')
+                return (sum(rem.values()) if isinstance(rem, dict) else 0,)
+            return ()
+
         def order_key(c):
             value = c.get('metrics', {}).get(metric_key)
             scored = isinstance(value, (int, float)) and math.isfinite(value)
@@ -468,7 +441,8 @@ class Decisions:
                 group = 1
             else:
                 group = 0
-            return (group, (-value if maximize else value) if scored else math.inf, c['id'] != recommended, c['id'])
+            primary = (-value if maximize else value) if scored else math.inf
+            return (group, primary, tie_key(c), c['id'])
 
         candidates = sorted(candidates, key=order_key)
         grouped = stage.startswith('production.') and any(':' in c['id'] for c in candidates)
@@ -481,10 +455,36 @@ class Decisions:
             display = sorted(groups.values(), key=order_key)
             print('로트 정책 4개는 내부 비교합니다. 순서 알고리즘 번호를 선택하면 같은 알고리즘의 로트를 검토할 수 있습니다.')
 
-        print(f'\n[{stage}] 시스템 추천: {strategy_label(recommended) if recommended else "없음/미평가"}')
+        top_eligible = [c for c in display if order_key(c)[0] == 0 and c['id'] in automatic]
+        if top_eligible:
+            if recommended in [c['id'] for c in top_eligible]:
+                rec_cand = next(c for c in top_eligible if c['id'] == recommended)
+                if display[0] is not rec_cand:
+                    display.remove(rec_cand)
+                    display.insert(0, rec_cand)
+            else:
+                recommended = top_eligible[0]['id']
+
+        if stage.startswith('demand.'):
+            criteria_desc = '검증 MAE 낮은 순 → RMSE 낮은 순 → WAPE 낮은 순'
+        elif stage in ('inventory', 'ordering'):
+            criteria_desc = '예상 순이익(profit) 높은 순 → 입고일 적자 일수 적은 순 → 1일 최대 결제액 낮은 순'
+        elif stage.startswith('production.'):
+            criteria_desc = (
+                '예상 순이익(profit) 높은 순 → 총 작업시간(Makespan) 짧은 순'
+                if maximize else '생산·결품비용(production_fg_shortage_cost) 낮은 순 → 총 작업시간(Makespan) 짧은 순'
+            )
+        elif stage == 'discount':
+            criteria_desc = '예상 순이익(profit) 높은 순 (무반응 손실 위험 후보 후순위)'
+        elif stage == 'endgame':
+            criteria_desc = '예상 순이익(profit) 높은 순 → 기말 잔여재고 적은 순'
+        else:
+            criteria_desc = f"{metric_key} {'높은 순' if maximize else '낮은 순'}"
+
+        print(f'\n[{stage}]')
         print(
             f"후보 {len(candidates)}개 / 선택 가능 {sum(bool(c.get('selectable') and c['id'] != 'naive') for c in candidates)}개 / "
-            f"비교 기준: {metric_key} {'높은 순' if maximize else '낮은 순'}"
+            f"비교 기준: {criteria_desc}"
         )
         numbered = {str(i): c['id'] for i, c in enumerate(display, 1)}
         for i, c in enumerate(display, 1):
@@ -497,7 +497,8 @@ class Decisions:
                 else '순위 점수 없음'
             )
             rank_label = f'{i}등' if order_key(c)[0] == 0 else {1: '손실 위험·비추천', 2: limited_reason, 3: '선택 불가', 4: '비교 기준·선택 제외'}[order_key(c)[0]]
-            label = strategy_label(c['id'])
+            base_label = strategy_label(c['id'])
+            label = f'{base_label} (추천)' if c['id'] == recommended else base_label
             state_label = {
                 'available': '실행 가능',
                 'feasible': '실행 가능',
@@ -511,15 +512,21 @@ class Decisions:
             }
             status = '평가 기준 전용' if stage.startswith('demand.') and c['id'] == 'naive' else state_label.get(c.get('feasibility_status', c['status']), c['status'])
             print(f'  {i:>2}. [{rank_label}] {label:<46} {status:<14} {value}')
-            if c['id'] == recommended:
-                print('      ★ 추천 근거: ' + ('검증 오차(MAE) 최저' if stage.startswith('demand.') else '예상 순이익 최고' if metric_key == 'profit' else '생산 단계 비용 최저'))
             if c.get('production') is not None:
                 rows = c['production']
                 cmax_total = sum(r.get('makespan', 0) for r in rows)
                 duration = f'{cmax_total:,.0f} Units ({cmax_total // 100:,}시간)' if all('makespan' in r for r in rows) else '미평가'
                 print(f"      생산 {sum(r['jobs'] for r in rows):,} Jobs / {len(rows)}건 / Makespan 합계 {duration}")
-            if c.get('orders') is not None:
-                print(f"      신규 발주 {len(c['orders'])}건 / 총 {sum(o['quantity'] for o in c['orders']):,}개")
+            display_orders = c.get('orders')
+            if display_orders is None and isinstance(c.get('comparison_order_plan'), dict):
+                display_orders = c['comparison_order_plan'].get('orders')
+            if display_orders is not None:
+                pay_info = ''
+                if 'max_daily_order_pay' in metric and display_orders:
+                    loss_d = metric.get('new_order_loss_days', 0)
+                    cash_tag = '일일 흑자 유지' if loss_d == 0 else f'입고일 적자 {loss_d}일'
+                    pay_info = f" / 1일 최대 결제액 {metric['max_daily_order_pay']:,.0f}원 ({cash_tag})"
+                print(f"      신규 발주 {len(display_orders)}건 / 총 {sum(o['quantity'] for o in display_orders):,}개{pay_info}")
             if 'profit' in metric:
                 print(f"      예상 매출 {metric.get('revenue', 0):,.0f}원 / 비용 {metric.get('total_cost', 0):,.0f}원 / 순이익 {metric['profit']:,.0f}원")
             if c.get('identical_plan_as'):
@@ -545,10 +552,12 @@ class Decisions:
         if self.interactive and identifier is None and valid:
             while True:
                 rec_number = next((n for n, name in numbered.items() if name == recommended), '1')
-                rec_label = strategy_label(recommended) if recommended else ''
-                rec_hint = f' [추천: {rec_number}번. {rec_label}]' if recommended in valid else ''
+                rec_hint = f' / Enter={rec_number}번 (추천)' if recommended in valid else ''
                 try:
-                    answer = input(f'▶ {stage} 전략 선택{rec_hint} (번호 1~{len(numbered)} 입력 / Enter: 1번 추천 적용): ').strip()
+                    if stage == 'discount':
+                        answer = input(f'▶ {stage} 전략 선택 (번호 1~{len(numbered)} / 예(할인 적용)·아니요(미적용){rec_hint}): ').strip()
+                    else:
+                        answer = input(f'▶ {stage} 전략 선택 (번호 1~{len(numbered)} 입력{rec_hint}): ').strip()
                 except EOFError:
                     print('입력 종료: 추천은 비교 미리보기로만 유지하며 사용자 선택으로 확정하지 않습니다.')
                     break
@@ -560,6 +569,14 @@ class Decisions:
                     elif stage.startswith('demand.'):
                         print('실전 추천 가능한 모델이 없습니다. Naive로 자동 대체하지 않습니다.')
                     break
+                if stage == 'discount':
+                    if answer.lower() in ('y', 'yes', '예', '네', 'true'):
+                        pos_id = next((c['id'] for c in candidates if c['id'] != 'none' and c['id'] in valid), None)
+                        if pos_id:
+                            answer = pos_id
+                    elif answer.lower() in ('n', 'no', '아니오', '아니요', 'false'):
+                        if 'none' in valid:
+                            answer = 'none'
                 selected_number = answer in numbered
                 answer = numbered.get(answer, answer)
                 if grouped and selected_number and answer in valid:
@@ -598,6 +615,28 @@ class Decisions:
         }
 
 
+def _cashflow_order_metrics(sim, orders):
+    """신규 발주 입고일의 최대 결제액과 입고일 당일 적자 발생 일수를 집계한다."""
+    if not sim or not sim.get('ledger'):
+        return {'max_daily_order_pay': 0.0, 'new_order_loss_days': 0}
+    new_arrivals = {o['arrival'] for o in (orders or []) if o.get('quantity', 0) > 0}
+    if not new_arrivals:
+        return {'max_daily_order_pay': 0.0, 'new_order_loss_days': 0}
+    ledger_by_date = {row['date']: row for row in sim['ledger']}
+    pays = [
+        float(ledger_by_date[d].get('purchase', 0.0) + ledger_by_date[d].get('ordering', 0.0))
+        for d in new_arrivals if d in ledger_by_date
+    ]
+    loss_days = sum(
+        1 for d in new_arrivals
+        if d in ledger_by_date and ledger_by_date[d].get('profit', 0.0) < 0
+    )
+    return {
+        'max_daily_order_pay': max(pays, default=0.0),
+        'new_order_loss_days': loss_days,
+    }
+
+
 def inventory_candidates(production, state, dates, rules, ratio, *, demand=None, calendar=None, tables=None, errors=None,
                          repair=False, cache=None, procurement_method='mixed', use_safety_stock=None):
     """선행 설정된 안전재고 활성화 여부(뉴스벤더 vs 미적용)를 바탕으로 4대 로트사이징 규칙(L4L, EOQ, POQ, WW)을 평가한다."""
@@ -605,6 +644,15 @@ def inventory_candidates(production, state, dates, rules, ratio, *, demand=None,
     candidates = []
     _, _, cr_val, z_val = safety_stock._newsvendor_params(rules)
     normal_ready = errors is not None and all(len(errors.get(m, [])) >= 20 for m in MATERIALS)
+    pooling_info = safety_stock.compute_newsvendor_and_pooling(demand, rules) if demand is not None else None
+    pooled_std_map = (
+        {
+            'M1': rules['bom']['P1']['M1'] * pooling_info['products']['P1']['sigma'],
+            'M2': pooling_info['pooling']['sigma_pooled'],
+            'M3': rules['bom']['P2']['M3'] * pooling_info['products']['P2']['sigma'],
+        }
+        if pooling_info is not None else {}
+    )
 
     if use_safety_stock is True:
         core_combos = (
@@ -629,12 +677,18 @@ def inventory_candidates(production, state, dates, rules, ratio, *, demand=None,
                 errors=(errors or {}).get(m),
                 lead=rules['lead'][m]['normal'],
                 service=rules.get('safety_service_level', 0.95),
+                std_daily=(
+                    pooled_std_map.get(m)
+                    if (safety == 'newsvendor' and (not errors or len((errors or {}).get(m, [])) < 2))
+                    else None
+                ),
                 rules=rules,
                 material=m,
             )
             for m in MATERIALS
         }
-        req = mrp.requirements(production, state, dates, rules, buffer)
+        release_flag = bool(use_safety_stock)
+        req = mrp.requirements(production, state, dates, rules, buffer, release_at_end=release_flag)
         receipts = mrp.receipt_lots(req, state, rules, method)
         candidate = {
             'id': f'{method}.{safety}',
@@ -653,16 +707,25 @@ def inventory_candidates(production, state, dates, rules, ratio, *, demand=None,
         elif safety == 'newsvendor':
             candidate['assumptions'] = [f'Newsvendor CR = {cr_val * 100:.2f}% (Z={z_val:.2f}) 동적 안전재고 반영']
         if demand is not None:
-            order_preview = normal_emergency.execute(procurement_method, receipts, state, rules, str(dates[-1]))
+            effective_proc = procurement_method
+            order_preview = normal_emergency.execute(
+                effective_proc,
+                receipts,
+                state,
+                rules,
+                str(dates[-1]),
+                allow_urgent=procurement_method != 'normal_only',
+            )
             sim = simulate(state, demand, production, order_preview['orders'], rules, calendar, tables=tables)
             candidate['comparison_order_plan'] = order_preview
             candidate['comparison_simulation'] = sim
             candidate['comparison_status'] = 'feasible' if order_preview['status'] == 'feasible' and sim['status'] == 'feasible' else 'infeasible'
-            candidate['comparison_ordering_policy'] = procurement_method + '; same policy for all inventory candidates'
+            candidate['comparison_ordering_policy'] = effective_proc + '; inventory comparison preview'
             candidate['comparison_issues'] = order_preview['issues'] + sim['issues']
             candidate['comparison_feasible'] = order_preview['status'] == 'feasible' and sim['status'] == 'feasible'
             if candidate['comparison_feasible']:
                 candidate['metrics'].update(sim['totals'])
+                candidate['metrics'].update(_cashflow_order_metrics(sim, order_preview['orders']))
                 candidate['inventory_kpis'] = eoq_rop.compute_inventory_kpis(sim, rules)
             else:
                 candidate['reason'] = '요청 생산량의 수급 조정 필요: ' + str(candidate['comparison_issues'])
@@ -677,8 +740,9 @@ def inventory_candidates(production, state, dates, rules, ratio, *, demand=None,
                     buffer=buffer,
                     method=method,
                     cache=cache,
-                    procurement_method=procurement_method,
+                    procurement_method=effective_proc,
                     allow_urgent=procurement_method != 'normal_only',
+                    release_at_end=release_flag,
                 )
                 candidate['repair'] = recovered
                 candidate['original_failure'] = {'issues': candidate['comparison_issues'], 'diagnostic_profit': sim['totals']['profit']}
@@ -697,6 +761,7 @@ def inventory_candidates(production, state, dates, rules, ratio, *, demand=None,
                         reason=None,
                     )
                     candidate['metrics'].update(recovered['simulation']['totals'])
+                    candidate['metrics'].update(_cashflow_order_metrics(recovered['simulation'], recovered['orders']))
                     candidate['metrics']['requested_quantity'] = sum(r['quantity'] for rs in recovered['receipts'].values() for r in rs)
                     candidate['inventory_kpis'] = eoq_rop.compute_inventory_kpis(recovered['simulation'], rules)
                 else:
@@ -719,19 +784,26 @@ def inventory_candidates(production, state, dates, rules, ratio, *, demand=None,
 
 def ordering_candidates(inventory, production, state, demand, rules, calendar, tables, cache, *, fixed_production=False, allow_urgent=True):
     end = max(demand['P1'])
+    release_flag = bool(inventory.get('requirements', {}).get('release_at_end'))
     results = []
     if fixed_production:
         methods = ('normal_only', 'mixed', 'milp')
     else:
-        methods = ('milp', 'normal_only', 'mixed', 'supply_replan')
+        methods = ('staggered', 'normal_only', 'mixed', 'milp', 'supply_replan')
     for identifier in methods:
         if identifier == 'milp':
             candidate = normal_emergency.execute('milp', inventory['receipts'], state, rules, end, allow_urgent=allow_urgent)
+        elif identifier == 'staggered':
+            candidate = normal_emergency.execute('staggered', inventory['receipts'], state, rules, end, allow_urgent=allow_urgent)
         elif identifier == 'supply_replan':
             shifted = lot_sizing.supply_replan(
-                production, state, rules, calendar, tables, end, cache=cache, buffer=inventory['buffer'], demand=demand
+                production, state, rules, calendar, tables, end, cache=cache, buffer=inventory['buffer'], demand=demand,
+                allow_urgent=allow_urgent,
             )
-            req = mrp.requirements(shifted['production'], state, list(map(parse_date, sorted(demand['P1']))), rules, inventory['buffer'])
+            req = mrp.requirements(
+                shifted['production'], state, list(map(parse_date, sorted(demand['P1']))),
+                rules, inventory['buffer'], release_at_end=release_flag,
+            )
             receipts = mrp.receipt_lots(req, state, rules, inventory.get('id', 'lfl.none').split('.')[0])
             candidate = normal_emergency.execute(identifier, receipts, state, rules, end, allow_urgent=allow_urgent)
             candidate['production'] = shifted['production']
@@ -743,7 +815,8 @@ def ordering_candidates(inventory, production, state, demand, rules, calendar, t
         candidate.setdefault('production', production)
         if candidate['status'] != 'unavailable':
             sim = simulate(state, demand, candidate['production'], candidate['orders'], rules, calendar, tables=tables)
-            candidate['simulation'], candidate['metrics'] = sim, sim['totals']
+            candidate['simulation'], candidate['metrics'] = sim, dict(sim['totals'])
+            candidate['metrics'].update(_cashflow_order_metrics(sim, candidate['orders']))
             candidate['execution_issues'] = sim['issues']
             if any(o['arrival'] > end for o in candidate['orders']):
                 candidate.setdefault('issues', []).append({'code': 'new_arrival_after_horizon'})
@@ -765,9 +838,10 @@ def ordering_candidates(inventory, production, state, demand, rules, calendar, t
                 tables,
                 buffer=inventory['buffer'],
                 method=inventory['id'].split('.')[0] if 'id' in inventory else 'lfl',
-                allow_urgent=identifier != 'normal_only',
+                allow_urgent=allow_urgent and identifier != 'normal_only',
                 cache=cache,
                 procurement_method=identifier,
+                release_at_end=release_flag,
             )
             candidate['repair'] = recovered
             candidate['original_failure'] = {
@@ -782,7 +856,7 @@ def ordering_candidates(inventory, production, state, demand, rules, calendar, t
                     production=recovered['production'],
                     orders=recovered['orders'],
                     simulation=recovered['simulation'],
-                    metrics=recovered['simulation']['totals'],
+                    metrics=dict(recovered['simulation']['totals'], **_cashflow_order_metrics(recovered['simulation'], recovered['orders'])),
                     issues=[],
                     execution_issues=[],
                     reason=None,
@@ -849,6 +923,27 @@ def best_id(candidates, metric, maximize=False):
     if not valid:
         return None
     return min(valid, key=lambda c: ((-1 if maximize else 1) * c['metrics'][metric], c['id']))['id']
+
+
+def best_cashflow_id(candidates):
+    """예상 순이익을 최우선으로 하고, 동률 시 입고일 적자 일수와 1일 최대 결제액이 작은 후보 ID를 반환한다."""
+    valid = [
+        c for c in candidates
+        if c.get('selectable')
+        and c.get('metrics', {}).get('profit') is not None
+        and c.get('backtest', {}).get('eligible_for_ranking') is not False
+    ]
+    if not valid:
+        return None
+    return min(
+        valid,
+        key=lambda c: (
+            -c['metrics']['profit'],
+            int(c['metrics'].get('new_order_loss_days', 0)),
+            float(c['metrics'].get('max_daily_order_pay', 0.0)),
+            c['id'],
+        ),
+    )['id']
 
 
 def replan_discount(changed, state, rules, calendar, tables, ratio, production_ids, inventory_id, ordering_id, cache=None, errors=None, use_safety_stock=None):
@@ -938,12 +1033,10 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
         lookup_months, lookup_days = prompt_lookup_months(decisions.interactive, default_months=12)
     else:
         lookup_days = int(lookup_months) * 30
-    upfront = model_options.get('upfront_settings')
-    use_ss_flag = upfront.get('use_safety_stock') if upfront is not None else None
-    allow_urgent_flag = upfront.get('allow_urgent', True) if upfront is not None else True
-    enable_endgame_flag = upfront.get('enable_endgame') if upfront is not None else None
+    use_ss_flag = None
+    allow_urgent_flag = True
     enforce_net = bool(model_options.get('enforce_network', False))
-    calc_model_options = {k: v for k, v in model_options.items() if k not in ('upfront_settings', 'enforce_network')}
+    calc_model_options = {k: v for k, v in model_options.items() if k != 'enforce_network'}
     calc_model_options['context_window'] = min(1024, max(30, lookup_days))
     exo_audit = audit_exogenous_summary(calc_model_options.get('exogenous_data', {'sources': {}}), context.as_of)
 
@@ -966,9 +1059,6 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
 
     for product in PRODUCTS:
         stage = 'demand.' + product
-        box_lines = [
-            f'조회 기간: {lookup_months}개월 ({lookup_days}일) | Naive(직전 값 유지)는 단순 비교 기준선(선택 불가)입니다.',
-        ]
         print('\n' + '=' * 70)
         print(f'▶ [수요예측] {product}')
         print(f'  조회 기간: {lookup_months}개월 ({lookup_days}일) | Naive 모델은 비교 기준선으로 제공됩니다.')
@@ -1022,9 +1112,6 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
             comparisons[stage] = [{'id': stage, 'status': 'unavailable', 'selectable': False, 'reason': '자재 소요·생산 검토에 필요한 처리시간표 없음'}]
         return report
 
-    nv_pooling = safety_stock.compute_newsvendor_and_pooling(demand, rules)
-    report['whitebox_theory']['newsvendor_pooling'] = nv_pooling
-
     dates = date_range(start, last)
     preliminary_ids = {p: decisions.selected.get('production.' + p, 'daily:neh') for p in PRODUCTS}
 
@@ -1036,6 +1123,7 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
         return plan
 
     production = computed('material_requirements', [demand, state, rules, preliminary_ids], preliminary_plan)
+    prelim_production = production
     report['preliminary_production'] = {
         'basis': '자재 소요 검토용 가계획; 사용자 최종 생산 선택 아님',
         'policy_ids': preliminary_ids,
@@ -1051,6 +1139,15 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
     }
     common = sorted(set(residuals['P1']) & set(residuals['P2']))
     material_errors = {m: [sum(rules['bom'][p][m] * residuals[p][k] for p in PRODUCTS) for k in common] for m in MATERIALS}
+    nv_pooling = safety_stock.compute_newsvendor_and_pooling(
+        demand,
+        rules,
+        residuals=residuals,
+        backtests=backtests,
+        chosen_models={p: chosen['demand.' + p]['id'] for p in PRODUCTS},
+        observations=observations,
+    )
+    report['whitebox_theory']['newsvendor_pooling'] = nv_pooling
 
     base_req_preview = mrp.requirements(production, state, dates, rules)
     qp_summary = eoq_rop.qp_model_summary(base_req_preview['gross'], rules)
@@ -1060,6 +1157,39 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
     print('▶ [원자재 수급·로트사이징 (M1, M2, M3)]')
     print('  P1·P2 수요를 BOM으로 전개하여 M1, M2, M3 원자재 로트사이징 전략을 비교합니다.')
     print('=' * 70)
+
+    if use_ss_flag is None:
+        if 'inventory' in decisions.selected:
+            sel_inv = decisions.selected['inventory']
+            use_ss_flag = False if sel_inv.endswith('.none') else (True if '.newsvendor' in sel_inv else None)
+        elif decisions.interactive:
+            days_left = (last - start).days + 1
+            max_normal_lead = max(int(rules['lead'][m]['normal']) for m in MATERIALS)
+            default_ss = 1 if days_left > max_normal_lead else 2
+            rec_ss1 = ' (추천)' if default_ss == 1 else ''
+            rec_ss2 = ' (추천)' if default_ss == 2 else ''
+            mb = nv_pooling.get('material_buffers', {})
+            pool_info = nv_pooling.get('pooling', {})
+            print(
+                f"  • Newsvendor 임계비율 CR = {nv_pooling['critical_ratio_pct']:.1f}% "
+                f"(품절비 {nv_pooling['cu']:.0f}원 / 보관비 {nv_pooling['co']:.0f}원, Z* = {nv_pooling['z_score']:.3f})"
+            )
+            print(
+                f"  • 원자재 목표 안전재고(리스크 풀링 반영): "
+                f"M1 {mb.get('M1', 0):,}개(3일) / "
+                f"M2 {mb.get('M2', 0):,}개(8일, 풀링으로 {pool_info.get('saved_safety_stock', 0):,}개 절감) / "
+                f"M3 {mb.get('M3', 0):,}개(5일)"
+            )
+            print(f'▶ [재고 설정] 안전재고 정책 선택 (잔여 {days_left}일)')
+            print(f'   1. 뉴스벤더 안전재고 적용{rec_ss1}')
+            print(f'   2. 안전재고 미적용{rec_ss2}')
+            ss_choice = _prompt_numeric_choice(
+                decisions.interactive,
+                f'선택 (1~2 / Enter={default_ss}번 (추천)): ',
+                (1, 2),
+                default=default_ss,
+            )
+            use_ss_flag = (ss_choice == 1)
 
     candidates = computed(
         'inventory',
@@ -1071,10 +1201,12 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
         ),
     )
     comparisons['inventory'] = candidates
-    chosen['inventory'] = decisions.choose('inventory', candidates, best_id(candidates, 'profit', True))
+    chosen['inventory'] = decisions.choose('inventory', candidates, best_cashflow_id(candidates))
     if chosen['inventory'] is None:
         return report
     production = chosen['inventory'].get('production', production)
+    if chosen['inventory']['id'].endswith('.newsvendor'):
+        nv_pooling['material_buffers'] = dict(chosen['inventory']['buffer'])
 
     inv_kpis = chosen['inventory'].get('inventory_kpis') or eoq_rop.compute_inventory_kpis(
         chosen['inventory'].get('comparison_simulation', {}), rules
@@ -1082,11 +1214,11 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
     report['whitebox_theory']['inventory_kpis'] = inv_kpis
     print(f'선택된 전략: {strategy_label(chosen["inventory"]["id"])} | CSL: {inv_kpis.get("cycle_service_level_pct", 0):.1f}% | 재고회전율: {inv_kpis.get("inventory_turnover", 0):.1f}회')
 
-    # [모듈 3] 정통 MRP 5대 대차대조표 전개 & 조달 전략(JIT Pull vs MRP Push / M2 긴급 vs 일반) 선택
+    # [모듈 3] 정통 MRP 5대 대차대조표 전개 & 조달 전략 선택 (긴급발주 항상 허용)
     candidates = computed(
         'ordering',
-        [chosen['inventory'], production, state, demand, rules, allow_urgent_flag],
-        lambda: ordering_candidates(chosen['inventory'], production, state, demand, rules, calendar, tables, cache, allow_urgent=allow_urgent_flag),
+        [chosen['inventory'], production, state, demand, rules, True],
+        lambda: ordering_candidates(chosen['inventory'], production, state, demand, rules, calendar, tables, cache, allow_urgent=True),
     )
     comparisons['ordering'] = candidates
     preview_mrp_tables = mrp.build_mrp_balance_tables(
@@ -1098,12 +1230,32 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
     )
     print_mrp_balance_summary(preview_mrp_tables)
     print('\n' + '=' * 70)
-    print('▶ [조달 의사결정: MILP(혼합 정수 선형 계획법) 최적화]')
-    print(f'  선행 설정(긴급발주: {"허용" if allow_urgent_flag else "비허용"})을 반영하여 MILP 최적 발주안을 산출합니다.')
+    print('▶ [조달 의사결정: 발주 방식 이지선다 (한 번에 주문 vs 분할 주문)]')
+    print('  안전재고(Inventory) 소요량을 완벽히 충족하기 위한 발주 일정·운송 방식을 선택합니다.')
     print('=' * 70)
-    preferred_ord = 'milp' if allow_urgent_flag else 'normal_only'
-    ordering_choices = [c for c in candidates if c['id'] in ('milp', 'normal_only')] if decisions.interactive else candidates
-    rec_order = preferred_ord if any(c['id'] == preferred_ord and c['selectable'] for c in ordering_choices) else best_id(ordering_choices, 'profit', True)
+    one_time_cands = [c for c in candidates if c['id'] in ('supply_replan', 'mixed', 'milp') and c.get('selectable')]
+    split_cands = [c for c in candidates if c['id'] == 'staggered' and c.get('selectable')]
+    best_one_time = (
+        max(one_time_cands, key=lambda c: (c.get('metrics', {}).get('profit', -math.inf), -c.get('metrics', {}).get('new_order_loss_days', 999)))
+        if one_time_cands else None
+    )
+    best_split = split_cands[0] if split_cands else None
+
+    if best_one_time and best_split:
+        ordering_choices = [best_one_time, best_split]
+    else:
+        ordering_choices = [c for c in candidates if c['id'] != 'normal_only']
+        if not ordering_choices:
+            ordering_choices = candidates
+        if decisions.interactive:
+            has_selectable_order = any(c.get('selectable') for c in ordering_choices)
+            deduped_orders = [
+                c for c in ordering_choices
+                if not c.get('identical_plan_as') and (not has_selectable_order or c.get('status') != 'unavailable')
+            ]
+            if deduped_orders:
+                ordering_choices = deduped_orders
+    rec_order = best_cashflow_id(ordering_choices)
     chosen['ordering'] = decisions.choose('ordering', ordering_choices, rec_order)
     if chosen['ordering'] is None:
         report['status'] = 'insufficient_data' if any(c.get('input_gaps') for c in candidates) else 'infeasible'
@@ -1133,6 +1285,7 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
                 inventory_method=inventory_id.split('.')[0],
                 buffer=chosen['inventory']['buffer'],
                 procurement_method=ordering_id,
+                release_at_end=bool(chosen['inventory'].get('requirements', {}).get('release_at_end')),
             ),
         )
         comparisons[stage] = candidates
@@ -1251,23 +1404,34 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
         ),
     )
     candidates = discount_result['candidates']
+    mark_identical_plans(candidates)
     report['discount_search'] = {k: v for k, v in discount_result.items() if k != 'candidates'}
     if discount_result.get('recommendation_guard'):
         print('할인 추천 보호조건: ' + discount_result['recommendation_guard']['explanation'])
     comparisons['discount'] = candidates
-    cand_by_id = {c['id']: c for c in candidates}
-    rec_disc = discount_result['recommended']
-    discount_choices = []
-    if rec_disc in cand_by_id and rec_disc != 'none':
-        discount_choices.append(cand_by_id[rec_disc])
-    if 'none' in cand_by_id:
-        discount_choices.append(cand_by_id['none'])
-    if not discount_choices:
-        discount_choices = candidates
+    none_cand = next((c for c in candidates if c['id'] == 'none'), None)
+    positive_cands = [
+        c for c in candidates
+        if c['id'] != 'none' and c.get('selectable') and not c.get('identical_plan_as')
+    ]
+    best_discount_cand = (
+        max(positive_cands, key=lambda c: (c.get('metrics', {}).get('profit', -math.inf), -c.get('worst_tested_delta', math.inf)))
+        if positive_cands else None
+    )
+    if best_discount_cand:
+        p_disc = best_discount_cand.get('metrics', {}).get('profit', -math.inf)
+        p_none = (none_cand or {}).get('metrics', {}).get('profit', -math.inf)
+        if p_disc > p_none:
+            rec_disc = best_discount_cand['id']
+        else:
+            rec_disc = 'none'
+        discount_choices = [best_discount_cand, none_cand] if none_cand else [best_discount_cand]
+    else:
+        rec_disc = 'none'
+        discount_choices = [none_cand] if none_cand else candidates
+
     print('\n' + '=' * 70)
-    print('▶ [할인 전략 선택: Yes / No]')
-    print('  1. 할인 최적화 적용 (피크구간 최고이익 할인율 자동 적용 · 추천)')
-    print('  2. 할인 미적용 (전체 기간 0.00 유지)')
+    print('▶ [할인 전략 선택 (이지선다: 최적 할인 적용 vs 할인 미적용)]')
     print('=' * 70)
     chosen['discount'] = decisions.choose('discount', discount_choices if decisions.interactive else candidates, rec_disc)
     if chosen['discount'] is None:
@@ -1338,21 +1502,27 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
     if not endgame_choices:
         endgame_choices = candidates
 
-    if enable_endgame_flag is True:
-        recommended_endgame = 'endgame_profit_max' if 'endgame_profit_max' in cand_by_id else 'no_new_orders'
-    elif enable_endgame_flag is False:
-        recommended_endgame = 'keep'
+    best_eg = best_id(endgame_choices, 'profit', True)
+    keep_cand = cand_by_id.get('keep')
+    eg_max_cand = cand_by_id.get('endgame_profit_max')
+    if (
+        is_last_8_days
+        and eg_max_cand
+        and eg_max_cand.get('selectable')
+        and (not keep_cand or not keep_cand.get('selectable') or eg_max_cand['metrics']['profit'] >= keep_cand['metrics']['profit'])
+    ):
+        eg_max_cand['recommendable'] = True
+        recommended_endgame = 'endgame_profit_max'
     else:
-        recommended_endgame = 'endgame_profit_max' if (is_last_8_days and 'endgame_profit_max' in cand_by_id) else 'keep'
+        recommended_endgame = best_eg or ('keep' if keep_cand else None)
 
     print('\n' + '=' * 70)
     print('▶ [Endgame 청산 전략 선택]')
     if is_last_8_days:
         print(f'  ⚠ [종료 8일 전 경고] 게임 종료일까지 {days_to_end}일 남았습니다 (M2 리드타임 8일 이하).')
-        print('    신규 일반발주 시 기말 잔존가치 v=0원 전액 폐기 손실이 발생하므로 [Endgame 활성화]를 권장합니다.')
+        print('    신규 일반발주 시 기말 잔존가치 v=0원 전액 폐기 손실이 발생합니다.')
     else:
         print(f'  [정상 운영 구간] 게임 종료일까지 {days_to_end}일 남아 정상 생산·발주 유지가 유리합니다.')
-        print('    추천: Endgame 비활성화 (기존 생산·발주 유지 / 정상 운영)')
     print('=' * 70)
 
     chosen['endgame'] = decisions.choose('endgame', endgame_choices, recommended_endgame)
@@ -1777,8 +1947,12 @@ def publish(report, output_root, run_id, turnaround_data=None):
 
             write_instructions_csv_file(name, final, label)
             write_instructions_csv_file('manual_instructions_(일반).csv', final, label)
+            write_instructions_csv_file('turnaround.csv', (turnaround_data['final'] if turnaround_data else final), 'turnaround_recovery_plan' if turnaround_data else label)
             if turnaround_data:
                 write_instructions_csv_file('manual_instructions_(턴어라운드).csv', turnaround_data['final'], 'turnaround_recovery_plan')
+                write_instructions_csv_file('manual_instructions_turnaround.csv', turnaround_data['final'], 'turnaround_recovery_plan')
+            else:
+                write_instructions_csv_file('manual_instructions_turnaround.csv', final, label)
 
             with (staging / name).open(encoding='utf-8-sig', newline='') as handle:
                 weekly = [r for r in csv.DictReader(handle) if report['context']['plan_start'] <= r['date'] <= report['context']['plan_end']]
@@ -1791,9 +1965,15 @@ def publish(report, output_root, run_id, turnaround_data=None):
                 writer.writeheader()
                 writer.writerows(weekly)
 
+            t_source_csv = 'manual_instructions_(턴어라운드).csv' if turnaround_data else name
+            with (staging / t_source_csv).open(encoding='utf-8-sig', newline='') as handle:
+                t_weekly = [r for r in csv.DictReader(handle) if report['context']['plan_start'] <= r['date'] <= report['context']['plan_end']]
+            with (staging / 'weekly_turnaround.csv').open('w', encoding='utf-8-sig', newline='') as handle:
+                writer = csv.DictWriter(handle, fieldnames=fields)
+                writer.writeheader()
+                writer.writerows(t_weekly)
+
             if turnaround_data:
-                with (staging / 'manual_instructions_(턴어라운드).csv').open(encoding='utf-8-sig', newline='') as handle:
-                    t_weekly = [r for r in csv.DictReader(handle) if report['context']['plan_start'] <= r['date'] <= report['context']['plan_end']]
                 with (staging / 'weekly_instructions_(턴어라운드).csv').open('w', encoding='utf-8-sig', newline='') as handle:
                     writer = csv.DictWriter(handle, fieldnames=fields)
                     writer.writeheader()
@@ -1809,6 +1989,10 @@ def publish(report, output_root, run_id, turnaround_data=None):
                         if 'mrp_balance_tables' in turnaround_data:
                             turnaround_report.setdefault('whitebox_theory', {})['mrp_balance_tables'] = turnaround_data['mrp_balance_tables']
                         generate_manual_report(turnaround_report, staging, strategy_label, suffix='_(턴어라운드)', turnaround_data=turnaround_data)
+                        generate_manual_report(turnaround_report, staging, strategy_label, suffix='_turnaround', turnaround_data=turnaround_data)
+                    target_html = staging / ('manual_instructions_(턴어라운드).html' if turnaround_data else 'manual_instructions.html')
+                    if target_html.exists():
+                        shutil.copyfile(target_html, staging / 'turnaround.html')
                 except Exception as exc:
                     print('HTML 보고서 생성 실패: ' + str(exc) + ' / CSV와 터미널 입력값은 계속 제공합니다.')
         staging.rename(destination)
@@ -1819,7 +2003,7 @@ def publish(report, output_root, run_id, turnaround_data=None):
 
 
 def make_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description='IOG 3.3: 생산·재고·발주 수급 의사결정지원시스템 (Turnaround Edition)')
+    parser = argparse.ArgumentParser(description='IOG 4.0: 생산·재고·발주 수급 의사결정지원시스템 (Turnaround Edition)')
     parser.add_argument(
         '--mode',
         choices=(
@@ -2032,11 +2216,15 @@ def run_application(args, context, holidays):
         promotions = state['observed_game']['sections']['SALES_PROMOTIONS']
         if promotions['rows']:
             missing.append('promotion history present; causal elasticity not identified from sales alone')
-        production_manifest = json.loads((PROJECT_ROOT / 'outputs/production_validation/manifest.json').read_text())
+        prod_man_path = PROJECT_ROOT / 'outputs/production_validation/manifest.json'
+        ord_man_path = PROJECT_ROOT / 'outputs/ordering_validation/manifest.json'
+        if not prod_man_path.exists() or not ord_man_path.exists():
+            raise FileNotFoundError('사전 단계 검증 결과(manifest.json)가 누락되었습니다. --mode run 또는 이전 검증 모드를 먼저 실행하십시오.')
+        production_manifest = json.loads(prod_man_path.read_text())
         saved_production = json.loads((PROJECT_ROOT / production_manifest['result']).read_text()) if 'result' in production_manifest else None
         if saved_production is None:
             saved_production = json.loads(sorted((PROJECT_ROOT / 'outputs/production_validation').glob('20*/result.json'))[-1].read_text())
-        ordering_manifest = json.loads((PROJECT_ROOT / 'outputs/ordering_validation/manifest.json').read_text())
+        ordering_manifest = json.loads(ord_man_path.read_text())
         saved_ordering = json.loads((PROJECT_ROOT / ordering_manifest['result']).read_text())
         choices = {
             **{k: v for k, v in saved_production['decisions']['selected'].items() if k.startswith('production.')},
@@ -2136,7 +2324,10 @@ def run_application(args, context, holidays):
         print(f'할인 검증 결과: {destination.resolve()}')
         return 0 if baseline['simulation']['status'] == 'feasible' and selected is not None else 1
     if args.mode == 'validate-ordering':
-        manifest = json.loads((PROJECT_ROOT / 'outputs/inventory_validation/manifest.json').read_text())
+        inv_man_path = PROJECT_ROOT / 'outputs/inventory_validation/manifest.json'
+        if not inv_man_path.exists():
+            raise FileNotFoundError('사전 단계 검증 결과(outputs/inventory_validation/manifest.json)가 누락되었습니다. --mode validate-inventory 를 먼저 실행하십시오.')
+        manifest = json.loads(inv_man_path.read_text())
         reference_path = args.resume or PROJECT_ROOT / manifest['result']
         reference = json.loads(reference_path.read_text(encoding='utf-8'))
         source = load_state(args.status_file)
@@ -2398,14 +2589,16 @@ def run_application(args, context, holidays):
                 raise ValueError('STATUS snapshot_at이 as-of 이후입니다')
             if state.get('snapshot_date') and parse_date(state['snapshot_date']) > context.as_of.date():
                 raise ValueError('관측 게임 상태 날짜가 as-of 이후입니다')
+            if state.get('system_date') and parse_date(state['system_date']) > context.as_of.date():
+                raise ValueError('게임 시스템 날짜(sys_today)가 as-of 이후입니다')
             if args.mode == 'run':
                 context, snapshot_review = state_planning_context(context, state, next_week=args.week == 'next')
-            elif parse_date(state['date']) < context.as_of.date():
-                raise ValueError('STATUS가 as-of 날짜보다 오래됨; 현재 시작 재고로 갱신 필요')
+            elif parse_date(state.get('system_date') or state['date']) != context.as_of.date():
+                raise ValueError('STATUS가 as-of 날짜와 일치하지 않음; 현재 시작 재고로 갱신 필요')
             if snapshot_review:
                 print(
                     f"[안내] 시세 조회·예측 기준은 오늘 {context.as_of.date()}로 유지합니다. "
-                    f"게임 재고 파일 기준일은 {state['date']}입니다. 현재 재고 갱신이 필요합니다.",
+                    f"게임 재고 파일 기준일은 {snapshot_review['state_date']}입니다. 현재 재고 갱신이 필요합니다.",
                     flush=True,
                 )
             if 'observed_game' in state:
@@ -2427,6 +2620,9 @@ def run_application(args, context, holidays):
         if snapshot_review and state is not None:
             state_error = f"게임 재고 파일 {snapshot_review['state_date']} → 오늘 {context.as_of.date()}의 새 파일 대기; 시장 시각은 소급하지 않음"
             state = None
+        if state is None and args.interactive and not args.demo:
+            print(f'\n[오류] 오늘자 IOG 게임 최신 상태(STATUS) 데이터 미확보로 실행을 중단합니다.\n사유: {state_error}\n게임 포털에서 오늘자 상태 파일(status_raw.txt 또는 status.json)을 갱신한 후 다시 실행하세요.')
+            sys.exit(1)
         if args.market_file:
             observations, source = load_market(args.market_file, context.as_of, calendar)
         elif args.reference_research:
@@ -2446,9 +2642,6 @@ def run_application(args, context, holidays):
                 args, context, calendar, holidays, quote_as_of=snapshot_review['requested_as_of'] if snapshot_review else None
             )
         if state is None:
-            if args.interactive and not args.demo:
-                print(f'\n[오류] 오늘자 IOG 게임 최신 상태(STATUS) 데이터 미확보로 실행을 중단합니다.\n사유: {state_error}\n게임 포털에서 오늘자 상태 파일(status_raw.txt 또는 status.json)을 갱신한 후 다시 실행하세요.')
-                sys.exit(1)
             print(f'[안내] STATUS 데이터 미확보: {state_error}')
 
     options = {
@@ -2475,13 +2668,7 @@ def run_application(args, context, holidays):
     if args.exogenous_file:
         options.update(exogenous_data=json.loads(args.exogenous_file.read_text(encoding='utf-8')), enable_beta_features=True)
 
-    # [선행 파라미터 입력: 안전재고·긴급발주·Endgame 여부를 시장데이터 로드 직후 즉시 확정]
-    upfront_settings = None
-    if args.mode == 'run' and not args.demo:
-        today_val = parse_date(state['date']) if state and 'date' in state else context.as_of.date()
-        rem_days = (context.endgame_date - today_val).days if getattr(context, 'endgame_date', None) else 999
-        upfront_settings = prompt_upfront_settings(args.interactive, days_to_end=rem_days)
-        options['upfront_settings'] = upfront_settings
+    if args.mode == 'run' and not args.demo and not args.reference_research and not args.market_file:
         options['enforce_network'] = True
 
     # [수요예측 조회 기간(개월 수) 사전 확정 및 데이터 구간 동적 설정]
@@ -2652,41 +2839,23 @@ def run_application(args, context, holidays):
             decisions.change(stage, selected[stage], 'explicit_demo_policy' if args.demo_select else 'user_cli')
     actual_ledger = json.loads(args.ledger_file.read_text(encoding='utf-8-sig')) if args.ledger_file else None
     cache = {}
-    while True:
-        if args.mode == 'backtest':
-            report = {'status': 'backtest_only', 'comparisons': {}}
-        else:
-            report = pipeline(
-                observations,
-                state,
-                rules,
-                context,
-                calendar,
-                tables,
-                ratio,
-                decisions,
-                backtests=backtests,
-                model_options=options,
-                cache=cache,
-                actual_ledger=actual_ledger,
-            )
-        if not args.interactive or args.mode == 'backtest':
-            break
-        try:
-            command = input('\n완료: Enter 저장 / change STAGE=ID로 변경: ').strip()
-        except EOFError:
-            command = ''
-        if not command:
-            break
-        if not command.startswith('change '):
-            print('change STAGE=ID 형식입니다.')
-            continue
-        key, sep, value = command[7:].partition('=')
-        if not sep:
-            print('STAGE=ID 필요')
-            continue
-        decisions.change(key, value, 'interactive_change')
-        decisions.preview.clear()
+    if args.mode == 'backtest':
+        report = {'status': 'backtest_only', 'comparisons': {}}
+    else:
+        report = pipeline(
+            observations,
+            state,
+            rules,
+            context,
+            calendar,
+            tables,
+            ratio,
+            decisions,
+            backtests=backtests,
+            model_options=options,
+            cache=cache,
+            actual_ledger=actual_ledger,
+        )
     limitations = list(rules['unresolved'])
     if source['role'] != 'game':
         limitations.append('game_market_source_not_verified')
@@ -2787,57 +2956,40 @@ def run_application(args, context, holidays):
 
     destination = publish(report, args.output_root, run_id, turnaround_data=turnaround_data)
     html_path = destination / 'manual_instructions.html'
-    if turnaround_data:
-        t_mrp = turnaround_data.get('mrp_balance_tables')
-        if t_mrp:
-            print('\n' + '=' * 80)
-            print('★ [IOG 3.3 턴어라운드 자재별 MRP 5대 대차대조표 (GR·SR·OH·PR·PO)] ★')
-            print('=' * 80)
-            print_mrp_balance_summary(t_mrp)
-
-        mrp_list = turnaround_data.get('mrp_comparison', [])
-        if mrp_list:
-            print('\n' + '=' * 80)
-            print('★ [IOG 3.3 BOM 연동 MRP 자재 소요 및 발주 오차 대조표 (일반 vs 턴어라운드)] ★')
-            print('=' * 80)
-            print(f" {'자재':<4} | {'일반 총소요량':<12} | {'턴어라운드 소요':<14} | {'소요 변동(Δ)':<12} | {'신규발주 변동':<10} | {'조달 건전성 판정'}")
-            print('-' * 80)
-            for r in mrp_list:
-                diff_r_str = f"+{r['diff_requirement']:,}개" if r['diff_requirement'] > 0 else f"{r['diff_requirement']:,}개"
-                diff_o_str = f"+{r['diff_orders']:,}개" if r['diff_orders'] > 0 else ("0개 (변동없음)" if r['diff_orders'] == 0 else f"{r['diff_orders']:,}개")
-                print(f"  {r['material']:<3} | {r['base_requirement']:>10,}개 | {r['turnaround_requirement']:>12,}개 | {diff_r_str:>12} | {diff_o_str:>12} | {r['feasibility']}")
-            print('=' * 80)
 
     totals = (report.get('final') or {}).get('metrics')
     if totals:
-        print(f"\n[일반 실행 결과 요약] 예상 순이익: {totals.get('profit', 0):,.0f}원 (매출: {totals.get('revenue', 0):,.0f}원 / 총비용: {totals.get('total_cost', 0):,.0f}원)")
-
-    if turnaround_data:
-        bep = turnaround_data['bep_analysis']
+        print(f"\n[실행 결과 요약] 예상 순이익: {totals.get('profit', 0):,.0f}원 (매출: {totals.get('revenue', 0):,.0f}원 / 총비용: {totals.get('total_cost', 0):,.0f}원)")
+    bep = (turnaround_data or {}).get('bep_analysis') or report.get('bep_analysis')
+    if bep:
         bep_d = bep.get('bep_date') or '기간 내 미달성'
         stab_d = bep.get('stabilization_date') or '기간 내 미달성'
-        print(f"[턴어라운드 실행 결과 요약] 최종 예상 순이익: +{bep.get('final_profit', 0):,.0f}원 | BEP 돌파: {bep_d} | 안정화: {stab_d}")
+        final_p = bep.get('final_profit', 0.0)
+        sign_p = f'+{final_p:,.0f}원' if final_p >= 0 else f'{final_p:,.0f}원'
+        print(f"[손익 전환(BEP) 로드맵] 최종 예상 누적 손익: {sign_p} | 최초 흑자 전환: {bep_d} | 영구 흑자 안정화: {stab_d}")
 
     print('\n' + '=' * 70)
-    print('made by kgu-kmsb07 (IOG 3.3 Turnaround Edition · 2026.11.12.)')
-    print(f"• [일반] 지침 CSV: {destination / 'manual_instructions_(일반).csv'}")
-    print(f"• [일반] 보고서 HTML: {(destination / 'manual_instructions_(일반).html').resolve()}")
-    if turnaround_data:
-        t_html = destination / 'manual_instructions_(턴어라운드).html'
-        t_csv = destination / 'manual_instructions_(턴어라운드).csv'
-        t_weekly_csv = destination / 'weekly_instructions_(턴어라운드).csv'
-        print(f"• [턴어라운드] 전체 지침 CSV: {t_csv}")
-        print(f"• [턴어라운드] 주간 지침 CSV (토요일 입력용): {t_weekly_csv}")
-        print(f"• [턴어라운드] 보고서 HTML: {t_html.resolve()}")
-        if args.interactive and not args.demo:
-            from result.manual_report import open_manual_report
-            opened = open_manual_report(t_html)
-            print('  → 턴어라운드 보고서 브라우저 열기 완료' if opened else '  → 브라우저 자동 열기 불가: 위 HTML 파일을 직접 열어주세요.')
-    elif html_path.exists():
+    print('made by kgu-kmsb07 (IOG 4.0 Turnaround Edition)')
+    t_html = destination / 'turnaround.html'
+    t_csv = destination / 'turnaround.csv'
+    t_weekly_csv = destination / 'weekly_turnaround.csv'
+    if not t_html.exists():
+        t_html = destination / 'manual_instructions.html'
+    if not t_csv.exists():
+        t_csv = destination / 'manual_instructions.csv'
+    if not t_weekly_csv.exists():
+        t_weekly_csv = destination / 'weekly_instructions.csv'
+
+    print(f"• 전체 지침 CSV: {t_csv}")
+    print(f"• 주간 지침 CSV (토요일 입력용): {t_weekly_csv}")
+    if t_html.exists():
+        print(f"• 최종 보고서 HTML: {t_html.resolve()}")
+    else:
+        print("• 최종 보고서 HTML: (전략 확정 시 생성)")
+    if args.interactive and not args.demo:
         from result.manual_report import open_manual_report
-        if args.interactive and not args.demo:
-            opened = open_manual_report(html_path)
-            print('  → 브라우저 열기 요청 완료' if opened else '  → 브라우저 자동 열기 불가: 위 HTML 파일을 직접 열어주세요.')
+        opened = open_manual_report(t_html)
+        print('  → 턴어라운드 보고서 브라우저 열기 완료' if opened else '  → 브라우저 자동 열기 불가: 위 HTML 파일을 직접 열어주세요.')
     print('=' * 70)
     return 0
 
@@ -2851,7 +3003,7 @@ def main(argv: list[str] | None = None) -> int:
         args.mode = 'run'
         args.interactive = True
         print('=' * 80)
-        print('IOG 3.3 (KGU-kmsb07, Turnaround Edition · latest.2026.11.12.)')
+        print('IOG 4.0 (KGU-kmsb07, Turnaround Edition)')
         print('수요예측 → 안전재고/리스크 풀링 → MRP 자재수급 → 발주·생산 스케줄링 → 청산 리포트')
         print('=' * 80)
 
@@ -2916,7 +3068,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if is_direct_run:
             print('\n' + '=' * 70)
-            print('made by kgu-kmsb07 (IOG 3.3 Turnaround Edition · 2026.11.12.)')
+            print('made by kgu-kmsb07 (IOG 4.0 Turnaround Edition)')
             print('프로그램 실행이 완료되었습니다.')
             print('=' * 70)
     return exit_code

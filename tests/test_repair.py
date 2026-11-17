@@ -80,6 +80,11 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(result['status'],'unavailable');self.assertNotIn('sequence',s['production'][0])
 
     def test_repair_milp_keeps_solver_and_sequence_identity(self):
+        try:
+            import numpy
+            import scipy.optimize
+        except ImportError:
+            self.skipTest("numpy/scipy 미설치 환경에서는 HiGHS MILP 테스트를 건너뜁니다.")
         from model.ordering import ordering_optimization
         d=self.demand();d['P1']['2026-11-09']=4000
         prod=self.production('2026-11-06',jobs=4)
@@ -105,6 +110,11 @@ class RepairTests(unittest.TestCase):
         self.assertTrue(all(o['mode']=='normal' for o in result['orders']))
 
     def test_rop_generates_receipts_then_selected_procurement_executes(self):
+        try:
+            import numpy
+            import scipy.optimize
+        except ImportError:
+            self.skipTest("numpy/scipy 미설치 환경에서는 HiGHS MILP 테스트를 건너뜁니다.")
         from model.inventory import eoq_rop
         from model.ordering import normal_emergency
         s=deepcopy(self.state);s['inventory']['M1']=200
@@ -137,6 +147,11 @@ class RepairTests(unittest.TestCase):
         self.assertEqual((self.state,d),before)
 
     def test_hypothetical_demand_shocks_run_bounded_selected_replanning(self):
+        try:
+            import numpy
+            import scipy.optimize
+        except ImportError:
+            self.skipTest("numpy/scipy 미설치 환경에서는 MILP replan 테스트를 건너뜁니다.")
         import IOG
         from prove.prove_robustness import assess
         d=self.demand();d['P1']['2026-11-09']=4000

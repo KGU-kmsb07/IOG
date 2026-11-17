@@ -52,6 +52,11 @@ class FinalIntegrationTests(unittest.TestCase):
         self.assertEqual(original,before)
         fresh,review=state_planning_context(ctx,dict(date='2026-11-06'))
         self.assertIs(fresh,ctx);self.assertIsNone(review)
+        # Simulated game_state output where planning_day advances to 2026-11-06 while sys_today is still 2026-11-05
+        stale_sys,review=state_planning_context(ctx,dict(date='2026-11-06',system_date='2026-11-05'))
+        self.assertIs(stale_sys,ctx);self.assertIsNotNone(review);self.assertEqual(review['state_date'],'2026-11-05')
+        fresh_sys,review=state_planning_context(ctx,dict(date='2026-11-07',system_date='2026-11-06'))
+        self.assertIs(fresh_sys,ctx);self.assertIsNone(review)
 
 
 
@@ -104,7 +109,7 @@ class FinalIntegrationTests(unittest.TestCase):
             chosen=Decisions(interactive=True).choose('demand.P1',rows,'naive')
         self.assertEqual(chosen['id'],'sma3')
         self.assertIn('비교 기준·선택 제외',output.getvalue())
-        self.assertIn('naive(직전 값 유지·비교 기준)',output.getvalue())
+        self.assertIn('직전 값 유지·비교 기준 (naive)',output.getvalue())
         decisions=Decisions(interactive=True)
         with patch('builtins.input',return_value=''),contextlib.redirect_stdout(io.StringIO()):
             chosen=decisions.choose('demand.P1',[baseline],'naive')
@@ -153,7 +158,10 @@ class FinalIntegrationTests(unittest.TestCase):
         self.assertEqual(env['compute']['device'],'cuda' if env['compute']['cuda_available'] else 'cpu')
 
     def test_actual_unknown_sequences_are_not_fabricated(self):
-        raw=ROOT/'tests/fixtures/status_reference.txt';before=raw.read_bytes()
+        raw=ROOT/'tests/fixtures/status_reference.txt'
+        if not raw.exists():
+            self.skipTest("status_reference.txt fixture not found")
+        before=raw.read_bytes()
         state=load_state(raw)
         self.assertEqual(len(state['production']),4)
         self.assertTrue(all('sequence' not in row for row in state['production']))

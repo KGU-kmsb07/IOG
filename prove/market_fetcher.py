@@ -1,6 +1,6 @@
 """
 Market data auto-discovery, yfinance integration, reconciliation, and live/confirmed separation.
-Follows IOG 3.2 principles:
+Follows IOG 4.0 principles:
 - Auto-discovers local market CSVs.
 - Queries yfinance (with fallback to direct API and offline graceful handling).
 - Separates today's unconfirmed price from historical confirmed closes.
@@ -14,6 +14,7 @@ import io
 import json
 import logging
 import math
+import urllib.request
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -138,7 +139,6 @@ def fetch_yfinance_quotes(product: str, as_of: datetime, timeout: float = 3.0, *
     # The quote metadata may be valid even when the latest daily close is null.
     # Query it independently; it must never masquerade as a confirmed daily bar.
     try:
-        import urllib.request
         url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range=3mo"
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (IOG-Research/2.0)"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:

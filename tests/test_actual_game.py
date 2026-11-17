@@ -20,6 +20,8 @@ STATUS=ROOT/'tests/fixtures/status_reference.txt'
 class ActualGameTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if not STATUS.exists():
+            raise unittest.SkipTest(f"Fixture missing: {STATUS}")
         cls.raw=STATUS.read_bytes()
         cls.doc=parse_game_status(cls.raw.decode('utf-8-sig'),STATUS)
         cls.rules=load_rules(ROOT/"userinput/professor's files/IOG_program_setting.txt")
@@ -100,6 +102,8 @@ class ActualAutoGameTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.path=ROOT/'tests/fixtures/status_auto_reference.txt'
+        if not cls.path.exists():
+            raise unittest.SkipTest(f"Fixture missing: {cls.path}")
         cls.state=load_state(cls.path)
         cls.doc=cls.state['observed_game']
         cls.rules=load_rules(ROOT/"userinput/professor's files/IOG_program_setting.txt")

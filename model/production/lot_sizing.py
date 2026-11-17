@@ -112,7 +112,7 @@ def make_plan(demand, state, product, rules, calendar, tables, policy='daily', s
 
 def compare(demand, state, product, rules, calendar, tables, cache=None, *,
             demand_all=None, companion_production=None, inventory_method='lfl',
-            buffer=None, procurement_method='mixed'):
+            buffer=None, procurement_method='mixed', release_at_end=False):
     """4대 생산 순서 알고리즘(SPT, NEH, Local Search, Metaheuristic)과 로트 정책을 비교 평가한다."""
     cache = {} if cache is None else cache
     result = []
@@ -139,7 +139,7 @@ def compare(demand, state, product, rules, calendar, tables, cache=None, *,
 
                     dates = [date.fromisoformat(d) for d in sorted(demand_all['P1'])]
                     joint = list(companion_production or []) + plan
-                    req = mrp.requirements(joint, state, dates, rules, buffer)
+                    req = mrp.requirements(joint, state, dates, rules, buffer, release_at_end=release_at_end)
                     purchase = normal_emergency.execute(
                         procurement_method,
                         mrp.receipt_lots(req, state, rules, inventory_method),
@@ -164,6 +164,7 @@ def compare(demand, state, product, rules, calendar, tables, cache=None, *,
                             buffer=buffer,
                             procurement_method=procurement_method,
                             allow_urgent=procurement_method != 'normal_only',
+                            release_at_end=release_at_end,
                         )
                         candidate['repair'] = repaired
                         unavailable = repaired['status'] == 'unavailable'
@@ -312,7 +313,7 @@ def supply_replan(production, state, rules, calendar, tables, end, *, cache=None
 
 def repair_plan(production, state, demand, rules, calendar, tables, *, buffer=None, method='lfl',
                 allow_urgent=True, allow_new_orders=True, cache=None, discounts=None, terminal=False,
-                procurement_method='mixed'):
+                procurement_method='mixed', release_at_end=False):
     """제약 위반 생산계획을 자재 피드백과 로트사이징/발주 솔버로 재계획한다."""
     from copy import deepcopy
     import hashlib
@@ -327,7 +328,7 @@ def repair_plan(production, state, demand, rules, calendar, tables, *, buffer=No
         'repair',
         hashlib.sha256(
             json.dumps(
-                [production, state, demand, rules, buffer, method, allow_urgent, allow_new_orders, discounts, terminal, procurement_method],
+                [production, state, demand, rules, buffer, method, allow_urgent, allow_new_orders, discounts, terminal, procurement_method, release_at_end],
                 sort_keys=True,
                 default=str,
             ).encode()
@@ -360,7 +361,7 @@ def repair_plan(production, state, demand, rules, calendar, tables, *, buffer=No
         if signature in seen:
             return
         seen.add(signature)
-        req = mrp.requirements(plan, state, dates, restricted, buffer)
+        req = mrp.requirements(plan, state, dates, restricted, buffer, release_at_end=release_at_end)
         receipts = mrp.receipt_lots(req, state, restricted, method)
         options = (
             [normal_emergency.execute(procurement_method, receipts, state, restricted, end, time_limit=0.25)]
