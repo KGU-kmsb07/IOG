@@ -1,7 +1,7 @@
-# IOG 4.0: SCM Optimization & Turnaround DSS
+# IOG 4.1: SCM Optimization & Turnaround DSS
 ## 📊 PPT 발표 자료 제작 및 AI 슬라이드 생성용 종합 가이드
 
-> **문서 목적**: 본 문서는 IOG 4.0 (Turnaround Edition)의 엔지니어링 성과와 수리적 최적화 방법론을 **발표용 슬라이드(PPT)로 즉시 전환**할 수 있도록 구조화한 전문 프레젠테이션 명세서입니다.  
+> **문서 목적**: 본 문서는 IOG 4.1 (Turnaround & FG Safety Stock Edition)의 엔지니어링 성과와 수리적 최적화 방법론을 **발표용 슬라이드(PPT)로 즉시 전환**할 수 있도록 구조화한 전문 프레젠테이션 명세서입니다.  
 > **AI 프롬프트 호환성**: ChatGPT, Gamma, Gemini 등 다른 AI 도구에 이 문서를 그대로 입력(Copy & Paste)하면 **10~15장의 고품질 발표 슬라이드 개요와 스크립트**가 원클릭으로 생성되도록 모든 수식, 표, 다이어그램, 핵심 발표 스크립트(Talking Points)를 체계화했습니다.
 
 ---

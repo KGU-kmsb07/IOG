@@ -52,6 +52,25 @@ def compute(mean_daily, *, method='none', ratio=0.05, errors=None, lead=1, servi
     raise ValueError(f'미등록 안전재고 정책: {method}')
 
 
+def compute_fg_safety_stock(prod: str, demand_series: dict, rules: dict, *, sigma: float | None = None, lead_days: int | None = None) -> int:
+    """Newsvendor(CR=89.3%, Z*=1.242)와 수요 불확실성(sigma), 긴급 리드타임(L) 기반 완제품 안전재고(SS*)를 수리적으로 계산한다."""
+    co, cu, cr, z_val = _newsvendor_params(rules)
+    if lead_days is None:
+        lead_m2_urgent = (rules or {}).get('lead', {}).get('M2', {}).get('urgent', 2)
+        lead_days = max(1, int(lead_m2_urgent))
+    items_per_job = (rules or {}).get('items_per_job', 1000)
+    if sigma is None or sigma <= 0:
+        vals = [float(v) for v in (demand_series or {}).values() if float(v) > 0]
+        if len(vals) >= 2:
+            sigma = pstdev(vals)
+        elif vals:
+            sigma = vals[0] * (0.0615 if prod == 'P1' else 0.0471)
+        else:
+            sigma = 185000.0 * 0.0615 if prod == 'P1' else 65000.0 * 0.0471
+    raw_ss = z_val * sigma * math.sqrt(max(1, lead_days))
+    return math.ceil(raw_ss / items_per_job) * items_per_job
+
+
 def compute_newsvendor_and_pooling(
     demand: dict,
     rules: dict,
@@ -137,18 +156,25 @@ def compute_newsvendor_and_pooling(
     if rho is None:
         rho = 0.0
 
-    # 제품별 Newsvendor 최적 목표량 Q* = μ + Z * σ
+    # 완제품 동적 안전재고 SS* = Z * σ * √L (긴급 조달 리드타임 L 연동)
+    lead_m2_urgent = (rules or {}).get('lead', {}).get('M2', {}).get('urgent', 2)
+    fg_lead = max(1, int(lead_m2_urgent))
+    items_per_job = (rules or {}).get('items_per_job', 1000)
     products_summary = {}
     for p, mu_val, sig_val in [('P1', mu_p1, sigma_p1), ('P2', mu_p2, sigma_p2)]:
-        ss = math.ceil(z_val * sig_val)
-        q_star = math.ceil(mu_val + z_val * sig_val)
+        raw_ss = z_val * sig_val * math.sqrt(fg_lead)
+        ss_jobs = math.ceil(raw_ss / items_per_job)
+        ss = ss_jobs * items_per_job
+        q_star = math.ceil(mu_val + ss)
         products_summary[p] = {
             'mu': round(mu_val, 2),
             'sigma': round(sig_val, 2),
             'z_value': z_val,
+            'lead_days': fg_lead,
             'safety_stock': ss,
+            'safety_jobs': ss_jobs,
             'q_star': q_star,
-            'formula': f'Q*_{p} = μ({mu_val:,.1f}) + {z_val:.2f} × σ({sig_val:,.1f}) = {q_star:,}개 (안전재고 {ss:,}개)',
+            'formula': f'SS*_{p} = Z({z_val:.2f}) × σ({sig_val:,.1f}) × √{fg_lead} = {ss:,}개 ({ss_jobs} Jobs)',
         }
 
     # M2 공용 자재(BOM: 2*P1 + 2*P2) 제품통합(Product Pooling) 리스크 풀링

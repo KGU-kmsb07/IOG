@@ -112,7 +112,7 @@ def make_plan(demand, state, product, rules, calendar, tables, policy='daily', s
 
 def compare(demand, state, product, rules, calendar, tables, cache=None, *,
             demand_all=None, companion_production=None, inventory_method='lfl',
-            buffer=None, procurement_method='mixed', release_at_end=False):
+            buffer=None, procurement_method='mixed', release_at_end=False, fg_buffer=0):
     """4대 생산 순서 알고리즘(SPT, NEH, Local Search, Metaheuristic)과 로트 정책을 비교 평가한다."""
     cache = {} if cache is None else cache
     result = []
@@ -120,7 +120,7 @@ def compare(demand, state, product, rules, calendar, tables, cache=None, *,
         for strategy in SEQUENCERS:
             start = perf_counter()
             try:
-                plan, metrics = make_plan(demand, state, product, rules, calendar, tables, policy, strategy, cache=cache)
+                plan, metrics = make_plan(demand, state, product, rules, calendar, tables, policy, strategy, cache=cache, buffer=fg_buffer)
                 candidate = {
                     'id': f'{policy}:{strategy}',
                     'target': product,

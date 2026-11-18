@@ -946,11 +946,12 @@ def best_cashflow_id(candidates):
     )['id']
 
 
-def replan_discount(changed, state, rules, calendar, tables, ratio, production_ids, inventory_id, ordering_id, cache=None, errors=None, use_safety_stock=None):
+def replan_discount(changed, state, rules, calendar, tables, ratio, production_ids, inventory_id, ordering_id, cache=None, errors=None, use_safety_stock=None, fg_buffers=None):
     new_prod = []
     for product in PRODUCTS:
         policy, seq = production_ids[product].split(':')
-        plan, _ = lot_sizing.make_plan(changed[product], state, product, rules, calendar, tables, policy, seq, cache=cache)
+        buffer_val = (fg_buffers or {}).get(product, 0)
+        plan, _ = lot_sizing.make_plan(changed[product], state, product, rules, calendar, tables, policy, seq, cache=cache, buffer=buffer_val)
         new_prod.extend(plan)
     new_dates = list(map(parse_date, sorted(changed['P1'])))
     if use_safety_stock is None:
@@ -1115,20 +1116,6 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
     dates = date_range(start, last)
     preliminary_ids = {p: decisions.selected.get('production.' + p, 'daily:neh') for p in PRODUCTS}
 
-    def preliminary_plan():
-        plan = []
-        for p in PRODUCTS:
-            policy, seq = preliminary_ids[p].split(':')
-            plan.extend(lot_sizing.make_plan(demand[p], state, p, rules, calendar, tables, policy, seq, cache=cache)[0])
-        return plan
-
-    production = computed('material_requirements', [demand, state, rules, preliminary_ids], preliminary_plan)
-    prelim_production = production
-    report['preliminary_production'] = {
-        'basis': '자재 소요 검토용 가계획; 사용자 최종 생산 선택 아님',
-        'policy_ids': preliminary_ids,
-        'production': production,
-    }
     residuals = {
         p: {
             (r['origin'], r['target']): r['actual'] - r['prediction']
@@ -1148,6 +1135,27 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
         observations=observations,
     )
     report['whitebox_theory']['newsvendor_pooling'] = nv_pooling
+    fg_buffers = {
+        p: nv_pooling.get('products', {}).get(p, {}).get('safety_stock', 0)
+        for p in PRODUCTS
+    }
+
+    def preliminary_plan():
+        plan = []
+        for p in PRODUCTS:
+            policy, seq = preliminary_ids[p].split(':')
+            buffer_val = fg_buffers.get(p, 0)
+            plan.extend(lot_sizing.make_plan(demand[p], state, p, rules, calendar, tables, policy, seq, cache=cache, buffer=buffer_val)[0])
+        return plan
+
+    production = computed('material_requirements', [demand, state, rules, preliminary_ids, fg_buffers], preliminary_plan)
+    prelim_production = production
+    report['preliminary_production'] = {
+        'basis': '자재 소요 검토용 가계획; 사용자 최종 생산 선택 아님',
+        'policy_ids': preliminary_ids,
+        'production': production,
+        'fg_buffers': fg_buffers,
+    }
 
     base_req_preview = mrp.requirements(production, state, dates, rules)
     qp_summary = eoq_rop.qp_model_summary(base_req_preview['gross'], rules)
@@ -1271,7 +1279,7 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
         companion = chosen.get('production.P1', {}).get('production', []) if p == 'P2' else []
         candidates = computed(
             stage,
-            [demand, state, rules, companion, inventory_id, chosen['inventory']['buffer'], ordering_id],
+            [demand, state, rules, companion, inventory_id, chosen['inventory']['buffer'], ordering_id, fg_buffers.get(p, 0)],
             lambda prod=p, comp=companion: lot_sizing.compare(
                 demand[prod],
                 state,
@@ -1286,6 +1294,7 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
                 buffer=chosen['inventory']['buffer'],
                 procurement_method=ordering_id,
                 release_at_end=bool(chosen['inventory'].get('requirements', {}).get('release_at_end')),
+                fg_buffer=fg_buffers.get(prod, 0),
             ),
         )
         comparisons[stage] = candidates
@@ -1381,6 +1390,7 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
             cache,
             material_errors,
             use_safety_stock=use_ss_flag,
+            fg_buffers=fg_buffers,
         )
 
     policy_ids = [chosen['production.' + p]['id'] for p in PRODUCTS] + [chosen['inventory']['id'], chosen['ordering']['id']]
@@ -1558,6 +1568,7 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
             cache,
             material_errors,
             use_safety_stock=use_ss_flag,
+            fg_buffers=fg_buffers,
         )
 
     report['robustness'] = prove_robustness.assess(

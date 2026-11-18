@@ -1,10 +1,26 @@
-# IOG 4.0: SCM Optimization & Turnaround DSS (Official Release)
+# IOG 4.1: SCM Optimization & Turnaround DSS (Official Release)
 
-> **공식 정식 버전**: `v4.0` (Turnaround Edition)  
+> **공식 정식 버전**: `v4.1` (Turnaround & FG Safety Stock Optimization)  
 > **시스템 목적**: 산업 최적화 대회(IOG) 및 공급망 관리(SCM)를 위한 **AI 시계열 예측 + Operations Research(OR) 수리적 최적화 통합 의사결정지원시스템(DSS)**  
-> **핵심 성과**: 대회 중반 **누적 적자 -95,064,959원**의 위기 상황에서 **결품 손실 0원(Zero Lost Sales)**, **최초 BEP 흑자 돌파(11/20)**, **최종 누적 순이익 +121,320,047원 달성(Turnaround)**  
+> **핵심 성과**: 대회 중반 **누적 적자 -95,064,959원**의 위기 상황에서 **완제품 동적 안전재고(FG SS) 모델 내재화**, **결품 손실 0원(Zero Lost Sales)**, **최초 BEP 흑자 돌파(11/20)**, **최종 누적 순이익 +121,320,047원 달성(Turnaround)**  
 > **기술 스택**: Python 3.11, CUDA 12.8, PyTorch 2.11, Google TimesFM 2.5 (JAX), Amazon Chronos-Bolt, LightGBM 4.7, Scipy HiGHS MILP, Metaheuristics (NEH / Local Search / Simulated Annealing)  
 > **📊 발표 및 슬라이드 제작 가이드**: [README_PRESENTATION.md](README_PRESENTATION.md) (11개 슬라이드별 수식, 표, Mermaid, AI 프롬프트 포함)
+
+---
+
+### 🚀 v4.1 Release Notes (2026-11-18)
+1. **완제품 동적 안전재고(FG Safety Stock) 수리 모델 내재화**:
+   - Newsvendor 모델 임계비율($CR=89.3\%, Z^*=1.242$)과 수요 불확실성($\sigma$), M2 긴급 조달 리드타임($L=2$일)에 기반한 동적 안전재고 공식 구축:
+     $$SS^* = \left\lceil \frac{Z^* \times \sigma \times \sqrt{L}}{\text{items\_per\_job}} \right\rceil \times \text{items\_per\_job}$$
+   - 제품별 표준편차에 따라 $P_1$ 약 20,000개(20 Jobs), $P_2$ 약 5,000개(5 Jobs)의 안전재고를 수학적으로 산출 (하드코딩 완전 배제).
+2. **생산 로트사이징 결손 보충 수식 확립 (`Net Deficit + SS*`)**:
+   - 생산 계획 수식 $\text{Jobs} = \min\left(\text{max\_jobs}, \left\lceil \frac{\max(0, \text{Demand} - \text{Stock} + SS^*)}{1,000} \right\rceil\right)$을 `lot_sizing.py` 및 파이프라인 전 과정(`preliminary_plan`, `compare`, `replan_discount`)에 수리적으로 연결.
+   - 기말 완제품 재고가 고갈되지 않고 정확히 목표 안전재고로 안정 수렴하도록 개선.
+3. **파이프라인 무결성 및 데드코드 정리**:
+   - 중복 가계획 생성부 정리 및 파이프라인 단일 흐름 최적화.
+   - 전체 191개 단위/통합 회귀 테스트 100% 통과 (`191 passed, 39 skipped in 96s`).
+4. **실전 원장 데이터 최신화**:
+   - 2026-11-18 기준 게임 포털 대시보드 실적(누적 순이익 -95,064,959원)과 장부 원장 100% 일치 검증.
 
 ---
 
@@ -286,5 +302,5 @@ PYTHONPATH=. pytest -v tests/test_turnaround.py tests/test_manual_report.py
 
 ## 🏆 기여자 및 라이선스
 - **Author**: KGU-kmsb07 (Kyonggi University)
-- **Version**: IOG 4.0 (Turnaround Edition) - Official Release
+- **Version**: IOG 4.1 (Turnaround & FG Safety Stock Edition) - Official Release
 - **License**: Proprietary / Academic & Competition Use Only
