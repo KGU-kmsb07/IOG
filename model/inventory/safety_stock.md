@@ -53,3 +53,36 @@ ratio/normal은 11/06부터 M1 버퍼가 필요하지만 기준 상태일 11/05 
 사용자 비율0.05는 평균 일별 BOM gross×0.05로 기존 의미를 보존한다. 정규근사는 별도 서비스 수준이며 기본0.95, 설정 SAFETY_SERVICE_LEVEL로 변경 가능하다. 비율0.05를 서비스 수준0.95로 변환하지 않는다. assess는 공통 시뮬레이션의 실제 closing에서 목표·미달 일수·최대 부족·종료 부족·지속 회복일을 기록한다. 지속 회복일은 마지막 미달 이후 처음 날짜이고 종료까지 미달이 지속되면 None이다. 미달은 후보 제외 조건도 가상의 비용도 아니다.
 
 이번 수정의 실제 실행·전체207개 테스트·9개 재고 후보·설정 변경 검증: `outputs/20261106T080428768397_b59cd955/validation_summary.md`.
+
+## v4.1 추가 함수 (FG Safety Stock · Newsvendor + Risk Pooling)
+
+### `_newsvendor_params(rules) → (co, cu, cr, z)`
+
+`rules`에서 `'fg_holding'`(= `INV_COST_UNIT`, float 30.0)과 `'shortage_unit'`(= `BACK_COST_UNIT`, float 250.0)을 읽어 CR = Cu/(Co+Cu) = 89.286%, Z* = Φ⁻¹(CR) ≈ 1.2417을 동적 계산한다. `isinstance` 분기로 dict·float 양쪽 처리.
+
+> **v4.1 수정 이력**: 기존 `rules.get('shortage_cost', {})` 키 오타를 `rules.get('shortage_unit', 250.0)`으로 수정. `shortage_cost`는 `load_rules()`가 반환하지 않는 키여서 항상 `{}` 반환 → dict 분기에서 fallback 250.0을 우연히 쓰던 구조 → 올바른 키로 수정 완료 (2026-11-19).
+
+### `compute_fg_safety_stock(prod, demand_series, rules, *, sigma=None, lead_days=None) → int`
+
+완제품 SS*(Job 단위 올림)를 수리적으로 산출한다.
+
+```
+σ 결정 우선순위: 명시 sigma > demand_series 표준편차 > mu×CV(P1=0.0615, P2=0.0471) > 절대 fallback
+lead_days 기본값: rules['lead']['M2']['urgent'] (긴급 조달 2일)
+raw_ss = Z* × σ × √lead_days
+SS*     = ceil(raw_ss / items_per_job) × items_per_job
+```
+
+### `compute_newsvendor_and_pooling(demand, rules, *, residuals, backtests, chosen_models, observations) → dict`
+
+전체 뉴스벤더 분석과 M2 공용 자재 Risk Pooling 효과를 반환한다.
+
+- `products`: P1·P2별 `{mu, sigma, z_value, lead_days, safety_stock, safety_jobs, q_star, formula}`
+- `material_buffers`: M1/M2(풀링 적용)/M3 자재 안전재고
+- `pooling`: ρ(P1,P2) 실시간 계산, σ_separate vs σ_pooled, 절감량·절감율
+
+σ 결정 우선순위: 검증잔차 pstdev → 백테스트 RMSE/MAE → 예측값 pstdev → 관측값 pstdev → mu×0.10.
+
+## 최신 테스트 카운트
+
+v4.1 기준 `PYTHONPATH=. pytest -q tests/` 실행 결과: **191 passed, 39 skipped** (약 92초, 2026-11-19 기준).

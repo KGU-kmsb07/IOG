@@ -1524,7 +1524,7 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
         eg_max_cand['recommendable'] = True
         recommended_endgame = 'endgame_profit_max'
     else:
-        recommended_endgame = best_eg or ('keep' if keep_cand else None)
+        recommended_endgame = 'keep' if keep_cand else None
 
     print('\n' + '=' * 70)
     print('▶ [Endgame 청산 전략 선택]')

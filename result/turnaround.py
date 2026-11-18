@@ -326,6 +326,23 @@ def derive_turnaround_plan(report: dict, config: dict, rules: dict, calendar, ta
         ]
         editable_rows.sort(key=lambda r: r['date'])
 
+        # plan_start ~ first_editable_date 구간 순재고 보정
+        # (committed 생산량 반영 + 그 구간 수요 차감 → current_stock을 첫 편집 가능일 기준으로 갱신)
+        if editable_rows:
+            first_editable_date = editable_rows[0]['date']
+            committed_qty = sum(
+                r['jobs'] * items_per_job
+                for r in state.get('production', [])
+                if r.get('product') == prod
+                and plan_start <= r['date'] < first_editable_date
+            )
+            interim_demand = sum(
+                float(demand.get(prod, {}).get(d, 0.0))
+                for d in demand.get(prod, {})
+                if plan_start <= d < first_editable_date
+            )
+            current_stock = max(0.0, current_stock + committed_qty - interim_demand)
+
         # 단일 일자 최대 가용 증량 한도
         max_single_surge = (config.get('buffer_jobs') or {}).get(prod)
         if not max_single_surge or max_single_surge <= 0:
@@ -615,7 +632,7 @@ def render_turnaround_card_html(turnaround_data: dict) -> str:
 
     <div style="background:#f5f3ff;border:1px solid #ddd6fe;padding:14px 16px;border-radius:8px;">
       <div style="font-size:12px;color:#5b21b6;font-weight:600;">최종 예상 순이익 (회복 완료)</div>
-      <div style="font-size:20px;font-weight:800;color:#6d28d9;margin-top:4px;">+{final_profit_str}</div>
+      <div style="font-size:20px;font-weight:800;color:#6d28d9;margin-top:4px;">{'+'if bep['final_profit']>=0 else ''}{final_profit_str}</div>
       <div style="font-size:11px;color:#4c1d95;margin-top:2px;">안정적 상위권 랭크 진입</div>
     </div>
   </div>

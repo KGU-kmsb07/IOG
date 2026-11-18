@@ -9,7 +9,7 @@ from statistics import NormalDist, mean, pstdev
 def _newsvendor_params(rules: dict | None = None) -> tuple[float, float, float, float]:
     """게임 설정(rules)으로부터 과잉비용(Co), 부족비용(Cu), 임계비율(CR), 표준정규 분위수(Z)를 실시간 동적 산출한다."""
     fg_hold = (rules or {}).get('fg_holding', {})
-    short_cost = (rules or {}).get('shortage_cost', {})
+    short_cost = (rules or {}).get('shortage_unit', 250.0)
     co = float(fg_hold.get('P1', 30.0)) if isinstance(fg_hold, dict) else float(fg_hold or 30.0)
     cu = float(short_cost.get('P1', 250.0)) if isinstance(short_cost, dict) else float(short_cost or 250.0)
     cr = cu / (co + cu) if (co + cu) > 0 else 0.5
