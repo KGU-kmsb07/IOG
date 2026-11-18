@@ -1,4 +1,4 @@
-"""IOG 4.0 화이트박스 파이프라인
+"""IOG 4.1 화이트박스 파이프라인
 """
 
 import argparse
@@ -2014,7 +2014,7 @@ def publish(report, output_root, run_id, turnaround_data=None):
 
 
 def make_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description='IOG 4.0: 생산·재고·발주 수급 의사결정지원시스템 (Turnaround Edition)')
+    parser = argparse.ArgumentParser(description='IOG 4.1: 생산·재고·발주 수급 의사결정지원시스템 (Turnaround Edition)')
     parser.add_argument(
         '--mode',
         choices=(
@@ -2980,7 +2980,7 @@ def run_application(args, context, holidays):
         print(f"[손익 전환(BEP) 로드맵] 최종 예상 누적 손익: {sign_p} | 최초 흑자 전환: {bep_d} | 영구 흑자 안정화: {stab_d}")
 
     print('\n' + '=' * 70)
-    print('made by kgu-kmsb07 (IOG 4.0 Turnaround Edition)')
+    print('made by kgu-kmsb07 (IOG 4.1 Turnaround Edition)')
     t_html = destination / 'turnaround.html'
     t_csv = destination / 'turnaround.csv'
     t_weekly_csv = destination / 'weekly_turnaround.csv'
@@ -3014,7 +3014,7 @@ def main(argv: list[str] | None = None) -> int:
         args.mode = 'run'
         args.interactive = True
         print('=' * 80)
-        print('IOG 4.0 (KGU-kmsb07, Turnaround Edition)')
+        print('IOG 4.1 (KGU-kmsb07, Turnaround Edition)')
         print('수요예측 → 안전재고/리스크 풀링 → MRP 자재수급 → 발주·생산 스케줄링 → 청산 리포트')
         print('=' * 80)
 
@@ -3079,7 +3079,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if is_direct_run:
             print('\n' + '=' * 70)
-            print('made by kgu-kmsb07 (IOG 4.0 Turnaround Edition)')
+            print('made by kgu-kmsb07 (IOG 4.1 Turnaround Edition)')
             print('프로그램 실행이 완료되었습니다.')
             print('=' * 70)
     return exit_code
