@@ -402,10 +402,22 @@ def derive_turnaround_plan(report: dict, config: dict, rules: dict, calendar, ta
                 row['sequence'] = []
                 row['makespan'] = 0
 
-    # 2. 가격 할인 0.00% 강제 고정 (정가 판매로 단가 마진 극대화)
+    # 2. 가격 할인: D>8 구간은 0% 고정, D≤8 엔드게임 소진 구간은 과잉 재고 소진을 위한 5% 소폭 허용
     turnaround_discounts = {}
     for p in PRODUCTS:
-        turnaround_discounts[p] = {d: 0.0 for d in base_final.get('discounts', {}).get(p, {})}
+        disc_map = {}
+        for d in base_final.get('discounts', {}).get(p, {}):
+            d_dt = parse_date(d)
+            in_endgame_zone = (
+                salvage_zero
+                and endgame_dt is not None
+                and (endgame_dt - d_dt).days <= 8
+            )
+            if in_endgame_zone and config.get('allow_endgame_liquidation_discount', False):
+                disc_map[d] = 0.05
+            else:
+                disc_map[d] = 0.0
+        turnaround_discounts[p] = disc_map
 
     # 3. BOM 연동 MRP 자재발주 재계산 (완제품 안전쿠션과 원자재 안전재고 이중 버퍼링 제거 + 기말 자동 소진)
     demand = base_final.get('demand') or report.get('selected_base_demand', {})
