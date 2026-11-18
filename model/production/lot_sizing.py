@@ -88,7 +88,7 @@ def make_plan(demand, state, product, rules, calendar, tables, policy='daily', s
                 # 단, 감량 후에도 당일 수요(+buffer)를 충족할 수 있는 경우에만 적용
                 if jobs > 1:
                     _reg_cap = rules.get('regular_capacity', 7000)
-                    _labor_cost = rules.get('labor_cost', 100000)
+                    _labor_cost = rules.get('labor_per_100', 100000)
                     _seq_check = sequence_jobs(
                         tables[product][WEEKDAYS[day.weekday()]],
                         jobs, sequencer, cache, (product, day.weekday()),
