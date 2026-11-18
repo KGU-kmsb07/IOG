@@ -3,7 +3,8 @@
 > **공식 정식 버전**: `v4.0` (Turnaround Edition)  
 > **시스템 목적**: 산업 최적화 대회(IOG) 및 공급망 관리(SCM)를 위한 **AI 시계열 예측 + Operations Research(OR) 수리적 최적화 통합 의사결정지원시스템(DSS)**  
 > **핵심 성과**: 대회 중반 **누적 적자 -95,064,959원**의 위기 상황에서 **결품 손실 0원(Zero Lost Sales)**, **최초 BEP 흑자 돌파(11/20)**, **최종 누적 순이익 +121,320,047원 달성(Turnaround)**  
-> **기술 스택**: Python 3.11, CUDA 12.8, PyTorch 2.11, Google TimesFM 2.5 (JAX), Amazon Chronos-Bolt, LightGBM 4.7, Scipy HiGHS MILP, Metaheuristics (NEH / Local Search / Simulated Annealing)
+> **기술 스택**: Python 3.11, CUDA 12.8, PyTorch 2.11, Google TimesFM 2.5 (JAX), Amazon Chronos-Bolt, LightGBM 4.7, Scipy HiGHS MILP, Metaheuristics (NEH / Local Search / Simulated Annealing)  
+> **📊 발표 및 슬라이드 제작 가이드**: [README_PRESENTATION.md](README_PRESENTATION.md) (11개 슬라이드별 수식, 표, Mermaid, AI 프롬프트 포함)
 
 ---
 
