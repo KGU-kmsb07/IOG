@@ -124,7 +124,10 @@ def compute_newsvendor_and_pooling(
     sigma_p1 = _resolve_sigma('P1', p1_vals, mu_p1)
     sigma_p2 = _resolve_sigma('P2', p2_vals, mu_p2)
 
-    # 공통 날짜 기준 표본 상관계수 ρ(P1, P2) 실시간 동적 계산 (예측치 평탄 시 검증 잔차/관측치 활용)
+    # 공통 날짜 기준 표본 상관계수 ρ(P1, P2) 실시간 동적 계산
+    # 우선순위: ① 실제 관측치(역사 시장 데이터) → ② 검증 잔차 → ③ 예측치 시계열
+    # 예측치 시계열을 마지막 순위로 두는 이유: 두 모델이 같은 기간 비슷한 추세를 보이면
+    # 삼성↔BTC처럼 무관한 시장도 ρ가 과대 추정되는 아티팩트가 발생함
     def _pair_corr(pairs: list[tuple[float, float]]) -> float | None:
         if len(pairs) < 2:
             return None
@@ -137,13 +140,9 @@ def compute_newsvendor_and_pooling(
         cov = sum((x - mx) * (y - my) for x, y in pairs) / len(pairs)
         return max(-1.0, min(1.0, cov / (sx * sy)))
 
-    common_dates = sorted(set(demand.get('P1', {})) & set(demand.get('P2', {})))
-    paired = [(float(demand['P1'][d]), float(demand['P2'][d])) for d in common_dates if float(demand['P1'][d]) > 0]
-    rho = _pair_corr(paired)
-    if rho is None and isinstance((residuals or {}).get('P1'), dict) and isinstance((residuals or {}).get('P2'), dict):
-        common_keys = sorted(set(residuals['P1']) & set(residuals['P2']))
-        rho = _pair_corr([(float(residuals['P1'][k]), float(residuals['P2'][k])) for k in common_keys])
-    if rho is None and observations:
+    rho = None
+    # ① 실제 관측치 우선 (가장 신뢰할 수 있는 실제 시장 상관)
+    if observations:
         obs_by_date = {
             p: {
                 str(r['date']): float(r.get('value', r.get('quantity', r.get('demand', 0))))
@@ -159,6 +158,15 @@ def compute_newsvendor_and_pooling(
             if obs_by_date['P1'][d] > 0 and obs_by_date['P2'][d] > 0
         ]
         rho = _pair_corr(obs_pairs)
+    # ② 검증 잔차 (예측 오차 간 공분산)
+    if rho is None and isinstance((residuals or {}).get('P1'), dict) and isinstance((residuals or {}).get('P2'), dict):
+        common_keys = sorted(set(residuals['P1']) & set(residuals['P2']))
+        rho = _pair_corr([(float(residuals['P1'][k]), float(residuals['P2'][k])) for k in common_keys])
+    # ③ 예측치 시계열 최후 수단 (모델 추세 아티팩트 주의)
+    if rho is None:
+        common_dates = sorted(set(demand.get('P1', {})) & set(demand.get('P2', {})))
+        paired = [(float(demand['P1'][d]), float(demand['P2'][d])) for d in common_dates if float(demand['P1'][d]) > 0]
+        rho = _pair_corr(paired)
     if rho is None:
         rho = 0.0
 
