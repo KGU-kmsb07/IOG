@@ -88,6 +88,11 @@ class EndgameValidationTests(unittest.TestCase):
         self.assertEqual(s['orders'],[committed])
 
     def test_native_ordering_solver_runs_and_certificate_is_conditional(self):
+        try:
+            import numpy
+            import scipy.optimize
+        except ImportError:
+            self.skipTest("numpy/scipy 미설치 환경에서는 MILP procurement 테스트를 건너뜁니다.")
         s=self.state(M1=0,M2=0,M3=0);d=self.demand('2026-11-06',0);d['P1']['2026-11-06']=1000
         seq=sequence_jobs(self.tables['P1']['fri'],1,'neh')
         production=[dict(date='2026-11-06',product='P1',jobs=1,**seq)]

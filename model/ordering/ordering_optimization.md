@@ -17,6 +17,10 @@ optimize는 scipy.optimize.milp를 실제 실행한다. 라이브러리 누락/�
 
 [공식 SciPy milp](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.milp.html)는 status0을 최적 종료, status1을 반복/시간 제한으로 구분하고 mip_gap을 제공한다. 이번 optimal은 실행된 고정 Net 모형의 종료 증거에 한정한다.
 
+## v4.1 성능 업그레이드 (2026-11-19)
+
+**Fix 5 — DP 발주비용 함수 정확화**: `_optimize_dp()` 내부 holding cost 계산을 `h × (end_date − arrival + 1) × Q` (전체 기간 과대평가)에서 `Σ need[j] × h × (dates[j] − arrival).days` (소비 기간별 실제 보유일 합산)로 변경. 조기 대량 발주 편향 제거, 실제 최적 발주 타이밍에 더 가까운 계획 산출.
+
 ## 라이브러리·입력
 
 normal_emergency는 표준 datetime, ordering_optimization은 NumPy/SciPy1.18.1 HiGHS 또는 기존 Python DP를 쓴다. 외부 API·신규 모델은 사용하지 않았다. 입력은 동결 재고 결과의 추가 입고 필요량과 현재/과거 고정 상태이다.

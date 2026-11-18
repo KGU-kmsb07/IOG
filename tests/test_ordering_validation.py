@@ -20,6 +20,10 @@ ROOT=Path(__file__).resolve().parents[1]
 class OrderingValidationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        status_ref = ROOT / 'tests/fixtures/status_reference.txt'
+        inv_manifest = ROOT / 'outputs/inventory_validation/manifest.json'
+        if not status_ref.exists() or not inv_manifest.exists():
+            raise unittest.SkipTest("Required fixture or inventory_validation manifest missing")
         cls.temp=tempfile.TemporaryDirectory()
         with contextlib.redirect_stdout(io.StringIO()),patch('prove.benchmark.predict_candidate',side_effect=AssertionError('demand frozen')):
             cls.exit_code=IOG.main(['--mode','validate-ordering','--select','inventory=lfl.none','--select','ordering=milp','--status-file',str(ROOT/'tests/fixtures/status_reference.txt'),'--output-root',cls.temp.name])

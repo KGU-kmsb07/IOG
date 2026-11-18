@@ -17,7 +17,15 @@ compare(..., demand_all=..., companion_production=...)는 실제 20공정 순서
 
 ## 공식·규칙
 
-daily/cycle3/weekly는 현재부터 1/3/7개 계획 날짜의 floor(수요)를 목표로 한다. dynamic은 기존 1~5일 후보에서 미래 수요의 추가 보관비 Σ D[t]×보관일수×fg_holding이 setup[p]보다 작고 max_jobs 이하인 최대 구간을 사용한다. 잔업까지 고려하는 전역 최적 동적계획법이 아니다. 현재 재고가 당일 수요+buffer보다 작으면 Jobs=min(max_jobs,ceil(max(0,목표−재고)/items_per_job))로 생산한다. 보유 재고와 수요를 일별 반영한다. `compare`는 4×9=36개 및 납기 미제공 EDD unavailable 1개를 반환한다. 단계 점수는 신규 생산비+완제품 재고비+결품비이며 조달/자재 제약의 실행 가능성과 전체 이익은 반드시 기존 simulate에서 판단한다. `supply_replan`도 보존했지만 이번 고정 조달 조건 비교에서는 호출하지 않았다. 이번 유일한 알고리즘 코드 수정은 잘못된 production_setup 키를 rules['setup'][product]로 연결한 것이다.
+daily/cycle3/weekly는 현재부터 1/3/7개 계획 날짜의 floor(수요)를 목표로 한다. dynamic은 1~7일 후보(v4.1 이전: 1~5일)에서 미래 수요의 추가 보관비 Σ D[t]×보관일수×fg_holding이 setup[p]보다 작고 max_jobs 이하인 최대 구간을 사용한다.
+
+## v4.1 성능 업그레이드 (2026-11-19)
+
+**Fix 1 — Makespan 7,000 경계 인식 로트 분산**: `make_plan()` 내부에서 Jobs 계산 후 예상 Makespan(캐시 재사용)이 `rules.regular_capacity(기본 7,000)`를 초과하고 초과 잔업비가 다음날 셋업비를 초과하면 이진 탐색으로 Jobs를 감량한다. 감량 조건: `floor((Makespan - 7000) / 100) × labor_cost > setup_cost`.
+
+**Fix 2 — SA/LS 탐색 예산 조건부 확대**: `sequence_jobs()` 내부에서 `len(ids) >= 100`이면 SA `budget=200`, Local Search `budget=80`을 사용한다. 소규모 Jobs에서는 각각 64/32 유지(캐시 재사용으로 추가비용 없음).
+
+**Fix 3 — Dynamic 로트 미래 창 k 한도 6→7**: `range(2, min(6, ...))` → `range(2, min(8, ...))`로 변경. 주간 7일 계획 단위와 일치. 잔업까지 고려하는 전역 최적 동적계획법이 아니다. 현재 재고가 당일 수요+buffer보다 작으면 Jobs=min(max_jobs,ceil(max(0,목표−재고)/items_per_job))로 생산한다. 보유 재고와 수요를 일별 반영한다. `compare`는 4×9=36개 및 납기 미제공 EDD unavailable 1개를 반환한다. 단계 점수는 신규 생산비+완제품 재고비+결품비이며 조달/자재 제약의 실행 가능성과 전체 이익은 반드시 기존 simulate에서 판단한다. `supply_replan`도 보존했지만 이번 고정 조달 조건 비교에서는 호출하지 않았다. 이번 유일한 알고리즘 코드 수정은 잘못된 production_setup 키를 rules['setup'][product]로 연결한 것이다.
 
 운영 입력은 제공 제품/요일별 20공정 표, 정수 Job 수·순열, 수요 경로와 시작 재고, 게임 비용 설정이다. 생산 알고리즘에는 외생변수·외부 API가 없고 Python 표준 라이브러리를 사용한다. 검증의 XKRX 달력은 기존 exchange_calendars를 재사용했다. PDF 읽기용 pypdf는 /tmp에만 설치했고 앱 의존성을 바꾸지 않았다.
 

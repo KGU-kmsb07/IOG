@@ -160,7 +160,7 @@ class TurnaroundTests(unittest.TestCase):
         }
         turnaround = derive_turnaround_plan(report, cfg, self.rules, self.calendar, self.tables)
         card_html = render_turnaround_card_html(turnaround)
-        self.assertIn('IOG 3.3 TURNAROUND ROADMAP', card_html)
+        self.assertIn('IOG 4.0 TURNAROUND ROADMAP', card_html)
         self.assertIn('턴어라운드 흑자 로드맵 & 누적 손익 안정화 분석', card_html)
         self.assertIn('흑자 전환(BEP) 돌파 예상일', card_html)
         self.assertIn('영구 흑자 안정화 안착일', card_html)
@@ -199,7 +199,7 @@ class TurnaroundTests(unittest.TestCase):
             turnaround_html = (dest / 'manual_instructions_(턴어라운드).html').read_text(encoding='utf-8')
             self.assertIn('입력값 + 참고자료 (턴어라운드)', turnaround_html)
             self.assertIn('turnaround-hero-card', turnaround_html)
-            self.assertIn('IOG 3.3 TURNAROUND ROADMAP', turnaround_html)
+            self.assertIn('IOG 4.0 TURNAROUND ROADMAP', turnaround_html)
             
             # 4. Check CSV quantities reflect buffer difference
             with (dest / 'manual_instructions_(일반).csv').open(encoding='utf-8-sig') as h:
@@ -237,6 +237,78 @@ class TurnaroundTests(unittest.TestCase):
         self.assertEqual(p1_prods[2]['jobs'], 195)
         # Day 4: 다시 쿠션 회복 완료 -> 0 Jobs 추가 (기본 185)
         self.assertEqual(p1_prods[3]['jobs'], 185)
+
+    def test_dynamic_turnaround_recommendation_all_four_gap_cases(self):
+        """P1·P2 결손 상태에 따라 턴어라운드 (추천)이 1/2/3/4번으로 유동 변경되는지 검증."""
+        from copy import deepcopy
+        import contextlib
+        import io
+        from unittest.mock import patch
+
+        cases = [
+            ({'P1': 0, 'P2': 50000}, 1, ['P1']),
+            ({'P1': 50000, 'P2': 0}, 2, ['P2']),
+            ({'P1': 0, 'P2': 0}, 3, ['P1', 'P2']),
+            ({'P1': 50000, 'P2': 50000}, 4, None),
+        ]
+        for inv, expected_num, expected_products in cases:
+            with self.subTest(expected_num=expected_num):
+                rep = deepcopy(self.sample_report())
+                rep['state']['inventory'].update(inv)
+                cfg_auto = prompt_turnaround_selection(rep, interactive=False)
+                if expected_products is None:
+                    self.assertIsNone(cfg_auto)
+                else:
+                    self.assertEqual(cfg_auto['products'], expected_products)
+                out = io.StringIO()
+                with patch('builtins.input', return_value='') as mock_input, contextlib.redirect_stdout(out):
+                    cfg_enter = prompt_turnaround_selection(rep, interactive=True)
+                txt = out.getvalue()
+                rec_lines = [line for line in txt.splitlines() if line.strip().startswith(f'{expected_num}.')]
+                other_lines = [
+                    line for line in txt.splitlines()
+                    if line.strip()[:2] in {'1.', '2.', '3.', '4.'} and not line.strip().startswith(f'{expected_num}.')
+                ]
+                self.assertEqual(len(rec_lines), 1)
+                self.assertIn('(추천)', rec_lines[0])
+                self.assertTrue(all('(추천)' not in line for line in other_lines))
+                self.assertIn(f'Enter={expected_num}번 (추천)', mock_input.call_args[0][0])
+                if expected_products is None:
+                    self.assertIsNone(cfg_enter)
+                else:
+                    self.assertEqual(cfg_enter['products'], expected_products)
+
+    def test_poq_cash_cap_and_staggered_ordering_prevent_collisions(self):
+        """POQ+ 현금흐름 캡 분할 및 staggered 도착일 분산이 한도 내에서 실행 가능 발주를 생성하는지 검증."""
+        from copy import deepcopy
+        from model.inventory import mrp
+        from model.ordering import normal_emergency
+        from result.profit import MATERIALS
+
+        rep = deepcopy(self.sample_report())
+        state = rep['state']
+        state['inventory'] = {'P1': 0, 'P2': 0, 'M1': 600000, 'M2': 4000000, 'M3': 300000}
+        dates = [date.fromisoformat(d) for d in sorted(rep['final']['demand']['P1'])]
+        req = mrp.requirements(rep['final']['production'], state, dates, self.rules, buffer={m: 0 for m in MATERIALS})
+        receipts = mrp.receipt_lots(req, state, self.rules, method='poq')
+
+        setup_sum = sum(float(v) for v in self.rules['setup'].values())
+        reg_line_labor = (float(self.rules['regular_capacity']) / 100.0) * float(self.rules['labor_per_100'])
+        weekday_cap = setup_sum + len(MATERIALS) * reg_line_labor
+
+        for m in MATERIALS:
+            for row in receipts[m]:
+                pay = row['quantity'] * self.rules['unit_cost'][m]['normal'] + self.rules['order_cost'][m]['normal']
+                self.assertLessEqual(pay, weekday_cap)
+
+        res = normal_emergency.execute('staggered', receipts, state, self.rules, str(dates[-1]), allow_urgent=True)
+        self.assertEqual(res['status'], 'feasible')
+        self.assertGreaterEqual(len(res['orders']), 3)
+        pay_by_arrival = {}
+        for o in res['orders']:
+            c = o['quantity'] * self.rules['unit_cost'][o['material']][o['mode']] + self.rules['order_cost'][o['material']][o['mode']]
+            pay_by_arrival[o['arrival']] = pay_by_arrival.get(o['arrival'], 0.0) + c
+        self.assertTrue(all(total <= weekday_cap for total in pay_by_arrival.values()))
 
 
 if __name__ == '__main__':

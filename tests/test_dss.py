@@ -595,6 +595,11 @@ class CliTests(unittest.TestCase):
             self.assertNotEqual(r['selected_base_demand']['P1'],rr['selected_base_demand']['P1'])
 
     def test_missing_live_inputs_produces_insufficient_data(self):
+        try:
+            import urllib.request
+            urllib.request.urlopen("https://query1.finance.yahoo.com", timeout=2)
+        except Exception:
+            self.skipTest("오프라인/샌드박스 환경에서는 라이브 네트워크 테스트를 건너뜁니다.")
         with tempfile.TemporaryDirectory() as tmp:
             run=subprocess.run([sys.executable,'-B',str(ROOT/'IOG.py'),'--mode','run','--as-of','2026-11-06T18:00:00+09:00',
                                '--status-file',str(Path(tmp)/'missing-status.txt'),

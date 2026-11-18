@@ -55,12 +55,15 @@ def _optimize_dp(net, state, rules, end):
                 for opt in options:
                     placed, arrival, usable, mode = opt
                     if usable <= req_date:
-                        # Cost formulation identical to HiGHS model:
-                        # unit_cost * Q + holding * (end - arrival + 1) * Q + order_cost
                         unit_c = rules['unit_cost'][m][mode]
-                        hold_c = rules['material_holding'][m] * ((end_date - arrival).days + 1)
                         ord_c = rules['order_cost'][m][mode]
-                        cost = (unit_c + hold_c) * sub_need + ord_c
+                        # 보유비: [s, t-1] 구간 각 날짜별 소비량 × 실제 보유일 합산 (조기 대량 발주 편향 제거)
+                        hold_cost_total = sum(
+                            need[j] * rules['material_holding'][m] * max(0, (dates[j] - arrival).days)
+                            for j in range(s, t)
+                            if need[j] > 0
+                        )
+                        cost = unit_c * sub_need + hold_cost_total + ord_c
                         if cost < best_cost:
                             best_cost = cost
                             best_opt = opt

@@ -30,10 +30,11 @@ def sequence_jobs(table, jobs, strategy, cache=None, cache_key=None):
         order = neh.sequence(table, ids)
     elif normalized in ('local_search', 'annealing', 'ga', 'ils'):
         initial = sequence_jobs(table, jobs, 'neh', cache, cache_key)['sequence']
+        _n = len(ids)
         if normalized == 'local_search':
-            order = local_search.improve(table, initial, budget=32)['sequence']
+            order = local_search.improve(table, initial, budget=80 if _n >= 100 else 32)['sequence']
         elif normalized == 'annealing':
-            order = metaheuristics.anneal(table, initial, budget=64)['sequence']
+            order = metaheuristics.anneal(table, initial, budget=200 if _n >= 100 else 64)['sequence']
         elif normalized == 'ga':
             order = metaheuristics.genetic_algorithm(table, initial, budget=64)['sequence']
         else:
@@ -65,7 +66,7 @@ def make_plan(demand, state, product, rules, calendar, tables, policy='daily', s
             if policy == 'dynamic':
                 best_k = 1
                 cum_holding = 0
-                for k in range(2, min(6, len(dates) - i + 1)):
+                for k in range(2, min(8, len(dates) - i + 1)):
                     future_demand = math.floor(demand[dates[i + k - 1]])
                     days_held = (date.fromisoformat(dates[i + k - 1]) - day).days
                     add_holding = future_demand * days_held * fg_holding
@@ -83,6 +84,33 @@ def make_plan(demand, state, product, rules, calendar, tables, policy='daily', s
             target = sum(math.floor(demand[d]) for d in dates[i:i + period]) + buffer
             if stock < math.floor(demand[ds]) + buffer:
                 jobs = min(rules['max_jobs'], math.ceil(max(0, target - stock) / rules['items_per_job']))
+                # Makespan 7,000 경계 인식: 잔업비가 다음날 셋업비를 초과하면 Jobs 감량
+                # 단, 감량 후에도 당일 수요(+buffer)를 충족할 수 있는 경우에만 적용
+                if jobs > 1:
+                    _reg_cap = rules.get('regular_capacity', 7000)
+                    _labor_cost = rules.get('labor_per_100', 100000)
+                    _seq_check = sequence_jobs(
+                        tables[product][WEEKDAYS[day.weekday()]],
+                        jobs, sequencer, cache, (product, day.weekday()),
+                    )
+                    if _seq_check['makespan'] > _reg_cap:
+                        _overtime_add = ((_seq_check['makespan'] - _reg_cap) // 100) * _labor_cost
+                        if _overtime_add > setup_cost:
+                            lo, hi = 1, jobs - 1
+                            while lo < hi:
+                                mid = (lo + hi + 1) // 2
+                                _ms_mid = sequence_jobs(
+                                    tables[product][WEEKDAYS[day.weekday()]],
+                                    mid, sequencer, cache, (product, day.weekday()),
+                                )['makespan']
+                                if _ms_mid <= _reg_cap:
+                                    lo = mid
+                                else:
+                                    hi = mid - 1
+                            # 감량 후 당일 수요+buffer 미충족 시 감량 취소
+                            _min_jobs = math.ceil(max(0, math.floor(demand[ds]) + buffer - stock) / rules['items_per_job'])
+                            if lo >= _min_jobs:
+                                jobs = lo
                 if jobs:
                     seq = sequence_jobs(
                         tables[product][WEEKDAYS[day.weekday()]],
@@ -112,7 +140,7 @@ def make_plan(demand, state, product, rules, calendar, tables, policy='daily', s
 
 def compare(demand, state, product, rules, calendar, tables, cache=None, *,
             demand_all=None, companion_production=None, inventory_method='lfl',
-            buffer=None, procurement_method='mixed'):
+            buffer=None, procurement_method='mixed', release_at_end=False, fg_buffer=0):
     """4대 생산 순서 알고리즘(SPT, NEH, Local Search, Metaheuristic)과 로트 정책을 비교 평가한다."""
     cache = {} if cache is None else cache
     result = []
@@ -120,7 +148,7 @@ def compare(demand, state, product, rules, calendar, tables, cache=None, *,
         for strategy in SEQUENCERS:
             start = perf_counter()
             try:
-                plan, metrics = make_plan(demand, state, product, rules, calendar, tables, policy, strategy, cache=cache)
+                plan, metrics = make_plan(demand, state, product, rules, calendar, tables, policy, strategy, cache=cache, buffer=fg_buffer)
                 candidate = {
                     'id': f'{policy}:{strategy}',
                     'target': product,
@@ -139,7 +167,7 @@ def compare(demand, state, product, rules, calendar, tables, cache=None, *,
 
                     dates = [date.fromisoformat(d) for d in sorted(demand_all['P1'])]
                     joint = list(companion_production or []) + plan
-                    req = mrp.requirements(joint, state, dates, rules, buffer)
+                    req = mrp.requirements(joint, state, dates, rules, buffer, release_at_end=release_at_end)
                     purchase = normal_emergency.execute(
                         procurement_method,
                         mrp.receipt_lots(req, state, rules, inventory_method),
@@ -164,6 +192,7 @@ def compare(demand, state, product, rules, calendar, tables, cache=None, *,
                             buffer=buffer,
                             procurement_method=procurement_method,
                             allow_urgent=procurement_method != 'normal_only',
+                            release_at_end=release_at_end,
                         )
                         candidate['repair'] = repaired
                         unavailable = repaired['status'] == 'unavailable'
@@ -312,7 +341,7 @@ def supply_replan(production, state, rules, calendar, tables, end, *, cache=None
 
 def repair_plan(production, state, demand, rules, calendar, tables, *, buffer=None, method='lfl',
                 allow_urgent=True, allow_new_orders=True, cache=None, discounts=None, terminal=False,
-                procurement_method='mixed'):
+                procurement_method='mixed', release_at_end=False):
     """제약 위반 생산계획을 자재 피드백과 로트사이징/발주 솔버로 재계획한다."""
     from copy import deepcopy
     import hashlib
@@ -327,7 +356,7 @@ def repair_plan(production, state, demand, rules, calendar, tables, *, buffer=No
         'repair',
         hashlib.sha256(
             json.dumps(
-                [production, state, demand, rules, buffer, method, allow_urgent, allow_new_orders, discounts, terminal, procurement_method],
+                [production, state, demand, rules, buffer, method, allow_urgent, allow_new_orders, discounts, terminal, procurement_method, release_at_end],
                 sort_keys=True,
                 default=str,
             ).encode()
@@ -360,7 +389,7 @@ def repair_plan(production, state, demand, rules, calendar, tables, *, buffer=No
         if signature in seen:
             return
         seen.add(signature)
-        req = mrp.requirements(plan, state, dates, restricted, buffer)
+        req = mrp.requirements(plan, state, dates, restricted, buffer, release_at_end=release_at_end)
         receipts = mrp.receipt_lots(req, state, restricted, method)
         options = (
             [normal_emergency.execute(procurement_method, receipts, state, restricted, end, time_limit=0.25)]

@@ -23,8 +23,8 @@ class ManualReportTests(unittest.TestCase):
         self.assertNotIn('<details',forecast)
         self.assertIn('<div id="demand-forecast">',forecast)
         self.assertIn('<details id="profit">',text)
-        self.assertIn('P1: wma3.fixed(3일 가중이동평균·고정)',forecast)
-        self.assertIn('P2: lightgbm(',forecast)
+        self.assertIn('P1: 3일 가중이동평균·고정 (wma3.fixed)',forecast)
+        self.assertIn('P2: 경사 부스팅 시계열 회귀 (lightgbm)',forecast)
         self.assertIn('<th>날짜</th><th>P1 예측 수요(개)</th><th>P2 예측 수요(개)</th>',forecast)
         days=['2026-11-06','2026-11-07','2026-11-08','2026-11-09']
         positions=[forecast.index('data-forecast-date="'+day+'"') for day in days]

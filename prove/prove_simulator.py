@@ -410,7 +410,8 @@ def verify_inventory_plan(candidate, state, production, rules):
             stock += sum(o['quantity'] for o in state.get('orders', []) if o['material'] == m
                          and str(date.fromisoformat(o['arrival'])+timedelta(days=offset)) == ds)
             safety_from = req.get('safety_replenishment_from', {}).get(m, state['date'])
-            target = candidate['buffer'][m] if ds >= safety_from else 0
+            safety_until = req.get('safety_replenishment_until', {}).get(m, dates[-1])
+            target = candidate['buffer'][m] if safety_from <= ds <= safety_until else 0
             expected_net = max(0, gross[m][ds] + target - stock)
             if net != expected_net: errors.append('netting_mismatch:'+m+':'+ds)
             stock += net-gross[m][ds]
