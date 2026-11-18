@@ -2956,14 +2956,70 @@ def run_application(args, context, holidays):
     }
     turnaround_data = None
     if report.get('final') and not args.demo:
-        from result.turnaround import prompt_turnaround_selection, derive_turnaround_plan
-        t_config = prompt_turnaround_selection(report, interactive=args.interactive)
-        if t_config and t_config.get('enabled'):
+        from result.turnaround import (
+            prompt_turnaround_selection,
+            derive_turnaround_plan,
+            compute_target_safety_stock,
+        )
+
+        # D-8 게이팅: 종료일까지 남은 달력일 계산
+        _days_to_endgame: int | None = None
+        _endgame_raw = (report.get('context') or {}).get('endgame_date')
+        _as_of_raw = (report.get('context') or {}).get('as_of')
+        if _endgame_raw and _as_of_raw:
             try:
-                turnaround_data = derive_turnaround_plan(report, t_config, rules, calendar, tables)
-                print(f"  → 턴어라운드 플랜 계산 완료 ({t_config['intensity_label']})")
-            except Exception as exc:
-                print(f"  ⚠ 턴어라운드 재계산 실패: {exc} (일반 보고서만 단독 발행합니다)")
+                from settings.time import parse_date as _pd
+                _days_to_endgame = (_pd(str(_endgame_raw)[:10]) - _pd(str(_as_of_raw)[:10])).days
+            except Exception:
+                pass
+        _endgame_eligible = _days_to_endgame is not None and _days_to_endgame <= 8
+
+        # 최상위 메뉴: 정상 운영 / 턴어라운드 / 엔드게임
+        top_choice = '1'
+        if args.interactive:
+            print("\n" + "=" * 70)
+            print("▶ [다음 단계 선택] 기본 최적화 계획이 완성되었습니다.")
+            print("  1. 정상 운영  — 기본 계획 그대로 발행")
+            print("  2. 턴어라운드 — 안전재고 결손 갭 복원 · 생산 재스케줄링")
+            if _endgame_eligible:
+                print("  3. 엔드게임   — 소진형 계획 + D-8 5% 소진 할인 허용")
+            else:
+                _d_str = f"{_days_to_endgame}일 남음" if _days_to_endgame is not None else "날짜 미상"
+                print(f"  3. 엔드게임   [비활성 — 종료까지 {_d_str}, D-8 이후에만 활성화]")
+            print("=" * 70)
+            try:
+                top_choice = input("선택 (1~3 / Enter=1번 정상 운영): ").strip() or '1'
+            except (EOFError, KeyboardInterrupt):
+                top_choice = '1'
+
+        if top_choice == '2':
+            t_config = prompt_turnaround_selection(report, interactive=args.interactive)
+            if t_config and t_config.get('enabled'):
+                try:
+                    turnaround_data = derive_turnaround_plan(report, t_config, rules, calendar, tables)
+                    print(f"  → 턴어라운드 플랜 계산 완료 ({t_config['intensity_label']})")
+                except Exception as exc:
+                    print(f"  ⚠ 턴어라운드 재계산 실패: {exc} (일반 보고서만 단독 발행합니다)")
+        elif top_choice == '3':
+            if _endgame_eligible:
+                _p1_ss = compute_target_safety_stock('P1', report, rules)
+                _p2_ss = compute_target_safety_stock('P2', report, rules)
+                eg_config = {
+                    'enabled': True,
+                    'products': ['P1', 'P2'],
+                    'buffer_jobs': {'P1': 0, 'P2': 0},
+                    'buffer_units': {'P1': 0, 'P2': 0},
+                    'ss_info': {'P1': _p1_ss, 'P2': _p2_ss},
+                    'allow_endgame_liquidation_discount': True,
+                    'intensity_label': 'Endgame 소진형 (D-8 소진 할인 5% 허용)',
+                }
+                try:
+                    turnaround_data = derive_turnaround_plan(report, eg_config, rules, calendar, tables)
+                    print("  → 엔드게임 플랜 계산 완료 (D-8 소진 할인 허용)")
+                except Exception as exc:
+                    print(f"  ⚠ 엔드게임 재계산 실패: {exc} (일반 보고서만 단독 발행합니다)")
+            else:
+                print(f"  ⚠ 엔드게임 모드: 종료까지 {_days_to_endgame}일 남아 D-8 이후에만 활성화됩니다.")
 
     destination = publish(report, args.output_root, run_id, turnaround_data=turnaround_data)
     html_path = destination / 'manual_instructions.html'
