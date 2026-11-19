@@ -944,8 +944,6 @@ def generate_manual_report(report, directory, labeler=None, suffix='', turnaroun
             )
         if stage == 'discount':
             return ['model/discount/discount_optimization.py', 'model/discount/demend_response.py']
-        if stage == 'endgame':
-            return ['model/endgame/endgame_optimization.py']
         return []
 
     def capture(path):

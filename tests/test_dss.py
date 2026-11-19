@@ -534,12 +534,12 @@ class SimulationTests(unittest.TestCase):
 class DecisionsTests(unittest.TestCase):
     def test_upstream_change_invalidates_descendants_only(self):
         d=Decisions()
-        choices=dict(zip(('demand.P1','demand.P2','production.P1','production.P2','inventory','ordering','discount','endgame'),
-                         ('sma3','sma3','daily:neh','daily:neh','lfl.none','mixed','none','keep')))
+        choices=dict(zip(('demand.P1','demand.P2','production.P1','production.P2','inventory','ordering','discount'),
+                         ('sma3','sma3','daily:neh','daily:neh','lfl.none','mixed','none')))
         for stage in STAGES:d.change(stage,choices[stage])
         d.change('production.P1','weekly:neh')
         self.assertEqual(set(d.selected),{'demand.P1','demand.P2','inventory','ordering','production.P1'})
-        self.assertEqual(set(d.history[-1]['invalidated']),{'production.P2','discount','endgame'})
+        self.assertEqual(set(d.history[-1]['invalidated']),{'production.P2','discount'})
         d.change('demand.P1','wma3.fixed')
         self.assertEqual(set(d.selected),{'demand.P1','demand.P2'})
 
@@ -562,7 +562,7 @@ class DecisionsTests(unittest.TestCase):
         tables,_=load_tables(ROOT/"userinput/professor's files/ProcessingTimeTable_P1_P2.zip")
         d=Decisions();cache={}
         choices={'demand.P1':'sma3','demand.P2':'sma3','production.P1':'daily:neh','production.P2':'daily:neh',
-                 'inventory':'lfl.none','ordering':'supply_replan','discount':'none','endgame':'keep'}
+                 'inventory':'lfl.none','ordering':'supply_replan','discount':'none'}
         for stage in STAGES:d.change(stage,choices[stage])
         with patch('prove.benchmark.DEMAND_IDS',('naive','sma3','wma3.recursive')),contextlib.redirect_stdout(io.StringIO()):
             first=pipeline(observations,s,rules(),ctx,cal,tables,.05,d,cache=cache)

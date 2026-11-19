@@ -39,7 +39,6 @@ cookies*.txt
 /outputs/*
 !/outputs/beta_features/
 /outputs/beta_features/*
-!/outputs/beta_features/exogenous.json
 !/outputs/beta_features/recovered/
 /outputs/beta_features/recovered/*
 !/outputs/beta_features/recovered/result.json

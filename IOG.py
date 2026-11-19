@@ -35,16 +35,15 @@ from settings.time import KST, MarketCalendar, build_context, date_range, parse_
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 
-STAGES = ('demand.P1', 'demand.P2', 'inventory', 'ordering', 'production.P1', 'production.P2', 'discount', 'endgame')
+STAGES = ('demand.P1', 'demand.P2', 'inventory', 'ordering', 'production.P1', 'production.P2', 'discount')
 DEPENDENTS = {
     'demand.P1': STAGES[2:],
     'demand.P2': STAGES[2:],
     'inventory': STAGES[3:],
     'ordering': STAGES[4:],
-    'production.P1': ('production.P2', 'discount', 'endgame'),
-    'production.P2': ('discount', 'endgame'),
-    'discount': ('endgame',),
-    'endgame': (),
+    'production.P1': ('production.P2', 'discount'),
+    'production.P2': ('discount',),
+    'discount': (),
 }
 
 
@@ -423,7 +422,7 @@ class Decisions:
             if stage.startswith('production.'):
                 ms = m.get('makespan_sum')
                 return (ms if isinstance(ms, (int, float)) and math.isfinite(ms) else math.inf,)
-            if stage in ('discount', 'endgame'):
+            if stage == 'discount':
                 rem = c.get('remaining_inventory')
                 return (sum(rem.values()) if isinstance(rem, dict) else 0,)
             return ()
@@ -437,7 +436,7 @@ class Decisions:
                 group = 3
             elif not scored or c.get('comparison_feasible') is False or c.get('backtest', {}).get('eligible_for_ranking') is False:
                 group = 2
-            elif stage in ('discount', 'endgame') and c.get('recommendable') is False:
+            elif stage == 'discount' and c.get('recommendable') is False:
                 group = 1
             else:
                 group = 0
@@ -476,8 +475,6 @@ class Decisions:
             )
         elif stage == 'discount':
             criteria_desc = '예상 순이익(profit) 높은 순 (무반응 손실 위험 후보 후순위)'
-        elif stage == 'endgame':
-            criteria_desc = '예상 순이익(profit) 높은 순 → 기말 잔여재고 적은 순'
         else:
             criteria_desc = f"{metric_key} {'높은 순' if maximize else '낮은 순'}"
 
@@ -1460,95 +1457,17 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
         print(f"  {day} / {input_day} / {p1_str} / {p2_str}")
     print(f"할인 전체 일정 반영 예상 순이익: {disc['metrics']['profit']:,.0f}원 (생산·발주·재고 등 전체 비용 포함)")
 
-    # Endgame 2-Way 청산 & Makespan 70시간 노무비
-    candidates = computed(
-        'endgame',
-        [state, disc['id'], disc['demand'], disc['production'], disc['orders'], disc['discounts'], policy_ids],
-        lambda: endgame_optimization.compare(
-            state,
-            disc['demand'],
-            disc['production'],
-            disc['orders'],
-            rules,
-            calendar,
-            tables,
-            context.endgame_date,
-            discounts=disc['discounts'],
-            replan=replan,
-            cache=cache,
-            search=True,
-            max_seconds=10,
-            buffer=chosen['inventory']['buffer'],
-            production_ids={p: chosen['production.' + p]['id'] for p in PRODUCTS},
-            procurement_method=chosen['ordering']['id'],
-            inventory_method=chosen['inventory']['id'].split('.')[0],
-        ),
-    )
-    mark_identical_plans(candidates)
-    comparisons['endgame'] = candidates
-
+    # Makespan 노무비 분석 (whitebox_theory용, disc 기반)
     labor_preview = endgame_optimization.makespan_labor_breakdown(disc['production'], rules)
-    twoway_matrix = endgame_optimization.build_two_way_liquidation_matrix(candidates)
     report['whitebox_theory']['labor_breakdown'] = labor_preview
-    report['whitebox_theory']['two_way_liquidation'] = twoway_matrix
 
-    # 잔여일수 계산 (종료일 - 현재 관측일)
-    raw_today = state['date']
-    today_dt = raw_today if isinstance(raw_today, date) else parse_date(str(raw_today)[:10])
-    raw_endgame = getattr(context, 'endgame_date', None)
-    endgame_dt = raw_endgame if isinstance(raw_endgame, date) else parse_date(str(raw_endgame)[:10]) if raw_endgame else None
-    days_to_end = (endgame_dt - today_dt).days if endgame_dt else 999
-    is_last_8_days = days_to_end <= 8
-
-    # 직관적인 2지선다로 구성: 1. Endgame 비활성화 vs 2. Endgame 활성화
-    cand_by_id = {c['id']: c for c in candidates}
-    endgame_choices = []
-    if 'keep' in cand_by_id:
-        endgame_choices.append(cand_by_id['keep'])
-    if 'endgame_profit_max' in cand_by_id:
-        endgame_choices.append(cand_by_id['endgame_profit_max'])
-    elif 'no_new_orders' in cand_by_id:
-        endgame_choices.append(cand_by_id['no_new_orders'])
-    if not endgame_choices:
-        endgame_choices = candidates
-
-    best_eg = best_id(endgame_choices, 'profit', True)
-    keep_cand = cand_by_id.get('keep')
-    eg_max_cand = cand_by_id.get('endgame_profit_max')
-    if (
-        is_last_8_days
-        and eg_max_cand
-        and eg_max_cand.get('selectable')
-        and (not keep_cand or not keep_cand.get('selectable') or eg_max_cand['metrics']['profit'] >= keep_cand['metrics']['profit'])
-    ):
-        eg_max_cand['recommendable'] = True
-        recommended_endgame = 'endgame_profit_max'
-    else:
-        recommended_endgame = 'keep' if keep_cand else None
-
-    print('\n' + '=' * 70)
-    print('▶ [Endgame 청산 전략 선택]')
-    if is_last_8_days:
-        print(f'  ⚠ [종료 8일 전 경고] 게임 종료일까지 {days_to_end}일 남았습니다 (M2 리드타임 8일 이하).')
-        print('    신규 일반발주 시 기말 잔존가치 v=0원 전액 폐기 손실이 발생합니다.')
-    else:
-        print(f'  [정상 운영 구간] 게임 종료일까지 {days_to_end}일 남아 정상 생산·발주 유지가 유리합니다.')
-    print('=' * 70)
-
-    chosen['endgame'] = decisions.choose('endgame', endgame_choices, recommended_endgame)
-    if chosen['endgame'] is None:
-        return report
-    final = chosen['endgame']
+    final = disc
     report['final'] = final
-    report['whitebox_theory']['labor_breakdown'] = final.get(
-        'labor_breakdown', endgame_optimization.makespan_labor_breakdown(final['production'], rules)
-    )
     report['profit_comparison'] = {
         'baseline': base['metrics']['profit'],
         'after_discount': disc['metrics']['profit'],
         'final': final['metrics']['profit'],
         'discount_delta': disc['metrics']['profit'] - base['metrics']['profit'],
-        'endgame_delta': final['metrics']['profit'] - disc['metrics']['profit'],
         'total_delta': final['metrics']['profit'] - base['metrics']['profit'],
         'basis': 'forecast scenario, not realized profit',
     }

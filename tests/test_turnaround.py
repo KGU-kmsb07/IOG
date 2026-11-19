@@ -70,7 +70,6 @@ class TurnaroundTests(unittest.TestCase):
                     'production.P1': 'daily:neh',
                     'production.P2': 'daily:neh',
                     'discount': 'none',
-                    'endgame': 'keep',
                 }
             },
             'comparisons': {},
