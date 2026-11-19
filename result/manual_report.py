@@ -187,8 +187,13 @@ def _build_theory_accordions(report, detail_fn, table_fn):
 
     # 1. [모듈 1] 수요예측 & 외생변수 모멘텀 감사 아코디언
     exo = theory.get('exogenous_audit', {})
-    months = theory.get('lookup_months', 12)
-    days = theory.get('lookup_days', months * 30)
+    _cw = theory.get('context_window') or theory.get('lookup_months', 6) * 30
+    if isinstance(_cw, dict):
+        days = max((v for k, v in _cw.items() if not k.startswith('_')), default=180)
+        months = days // 30
+    else:
+        days = int(_cw) if isinstance(_cw, int) else 180
+        months = days // 30
 
     m1_reason = (
         f'<p>과거 판매 데이터의 단순 평균이나 직전값 유지(Naive)만으로는 환율 급변, 나스닥 기술주 변동, 반도체 업황, 비트코인 유동성/펀딩비 충격 등 거시 경제 외생변수의 충격을 즉각 반영할 수 없습니다. '

@@ -86,21 +86,44 @@ def _prompt_numeric_choice(interactive: bool, prompt_text: str, valid_numbers: t
         print(f'  [입력 오류] 선택 가능한 번호({", ".join(map(str, valid_numbers))})를 입력하거나 Enter={default}번 (추천)을 누르세요.')
 
 
-def prompt_lookup_months(interactive: bool, default_months: int = 12) -> tuple[int, int]:
-    """사용자로부터 수요예측 조회 기간(개월 수, 정수)을 입력받아 일수(months * 30)로 변환한다."""
+
+_MODEL_DEFAULT_MONTHS: dict[str, int] = {
+    'naive': 3, 'sma3': 3, 'wma3.fixed': 3, 'wma3.recursive': 3,
+    'technical.trend': 3, 'technical.rsi': 3, 'technical.macd': 3, 'technical.bollinger': 3,
+    'lightgbm': 6, 'chronos2': 6, 'timesfm': 6,
+}
+
+
+def prompt_model_context_windows(models: list[str], interactive: bool) -> dict[str, int]:
+    """모델별 학습기간(개월)을 입력받아 {model_id: days} 딕셔너리를 반환한다."""
+    result: dict[str, int] = {}
     if not interactive:
-        return default_months, default_months * 30
-    while True:
+        for m in models:
+            base = m.partition('+')[0]
+            result[m] = min(1024, max(30, _MODEL_DEFAULT_MONTHS.get(base, 6) * 30))
+        return result
+    print('\n▶ [수요예측] 모델별 학습기간 설정 (Enter = 기본값, 단위: 개월)')
+    for m in models:
+        if m == 'naive':
+            result[m] = min(1024, max(30, _MODEL_DEFAULT_MONTHS.get('naive', 3) * 30))
+            continue
+        base = m.partition('+')[0]
+        default = _MODEL_DEFAULT_MONTHS.get(base, 6)
+        _full = strategy_label(m)
+        label = _full.rsplit(f' ({m})', 1)[0] if _full.endswith(f' ({m})') else _full
         try:
-            raw = input(f'\n▶ [수요예측] 조회 기간(개월 수, 1 이상 정수 입력 / Enter={default_months}개월 (추천)): ').strip()
+            raw = input(f'   {m:<24} ({label:<24})  Enter=자동{default}개월: ').strip()
         except EOFError:
-            return default_months, default_months * 30
-        if not raw:
-            return default_months, default_months * 30
-        if raw.isdigit() and int(raw) >= 1:
-            months = int(raw)
-            return months, months * 30
-        print('  [입력 오류] 1 이상의 정수(개월 수)를 입력하세요. (예: 3, 6, 12)')
+            raw = ''
+        months = default
+        if raw:
+            try:
+                v = int(raw)
+                months = v if v >= 1 else default
+            except ValueError:
+                pass
+        result[m] = min(1024, max(30, months * 30))
+    return result
 
 
 def demand_profile_paths():
@@ -485,27 +508,24 @@ class Decisions:
         )
         numbered = {str(i): c['id'] for i, c in enumerate(display, 1)}
 
-        demand_directions: dict[str, str | None] = {}
-        demand_dir_ratio: dict[str, str] = {}
+        demand_dir_arrows: dict[str, str] = {}
         if stage.startswith('demand.'):
             for _c in candidates:
                 _fc = _c.get('forecast', {})
                 _end = _c.get('training_end', '')
                 _anchor = _c.get('anchor')
                 if not _fc or not _anchor:
-                    demand_directions[_c['id']] = None
                     continue
-                _fv = [v for d, v in sorted(_fc.items()) if d > _end and v > 0]
+                _fv = [v for d, v in sorted(_fc.items()) if d > _end and v > 0][:7]
                 if not _fv:
-                    demand_directions[_c['id']] = None
                     continue
-                _ratio = (sum(_fv) / len(_fv) - _anchor) / _anchor
-                _top_dir = '↑' if _ratio > 0.001 else ('↓' if _ratio < -0.001 else '→')
-                demand_directions[_c['id']] = _top_dir
-                _up = sum(1 for v in _fv if v > _anchor * 1.001)
-                _dn = sum(1 for v in _fv if v < _anchor * 0.999)
-                _dominant_cnt = _up if _top_dir == '↑' else (_dn if _top_dir == '↓' else (len(_fv) - _up - _dn))
-                demand_dir_ratio[_c['id']] = f'{_dominant_cnt}/{len(_fv)}'
+                _arrows = []
+                _prev = _anchor
+                for _v in _fv:
+                    _r = (_v - _prev) / _prev if _prev else 0
+                    _arrows.append('↑' if _r > 0.001 else ('↓' if _r < -0.001 else '→'))
+                    _prev = _v
+                demand_dir_arrows[_c['id']] = '[' + ''.join(_arrows) + ']'
 
         for i, c in enumerate(display, 1):
             metric = c.get('metrics', {})
@@ -531,9 +551,7 @@ class Decisions:
                 'insufficient_data': '입력 부족',
             }
             status = '평가 기준 전용' if stage.startswith('demand.') and c['id'] == 'naive' else state_label.get(c.get('feasibility_status', c['status']), c['status'])
-            _dir = demand_directions.get(c['id']) if stage.startswith('demand.') else None
-            _ratio_str = demand_dir_ratio.get(c['id'], '') if stage.startswith('demand.') else ''
-            dir_part = f' ({_dir},{_ratio_str})' if _dir and _ratio_str else (f' {_dir}' if _dir else '')
+            dir_part = (' ' + demand_dir_arrows[c['id']]) if c['id'] in demand_dir_arrows else ''
             print(f'  {i:>2}. [{rank_label}] {label:<46}{dir_part} {status:<14} {value}')
             if c.get('production') is not None:
                 rows = c['production']
@@ -1053,15 +1071,23 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
     calculation_log = {}
 
     lookup_months = model_options.get('lookup_months')
-    if lookup_months is None:
-        lookup_months, lookup_days = prompt_lookup_months(decisions.interactive, default_months=12)
-    else:
-        lookup_days = int(lookup_months) * 30
     use_ss_flag = None
     allow_urgent_flag = True
     enforce_net = bool(model_options.get('enforce_network', False))
     calc_model_options = {k: v for k, v in model_options.items() if k != 'enforce_network'}
-    calc_model_options['context_window'] = min(1024, max(30, lookup_days))
+    if lookup_months is not None:
+        _days = int(lookup_months) * 30
+        calc_model_options['context_window'] = min(1024, max(30, _days))
+    elif 'context_window' not in calc_model_options:
+        # main()이 세팅하지 않은 경우 (테스트 등 직접 호출 경로)
+        _adopted = calc_model_options.get('adopted_models') or {}
+        _demand_models = list(dict.fromkeys(
+            list(_adopted.get('P1') or benchmark.DEMAND_IDS) +
+            list(_adopted.get('P2') or benchmark.DEMAND_IDS)
+        ))
+        _cw_dict = prompt_model_context_windows(_demand_models, decisions.interactive)
+        _cw_dict['_default'] = max(_MODEL_DEFAULT_MONTHS.values()) * 30
+        calc_model_options['context_window'] = _cw_dict
     exo_audit = audit_exogenous_summary(calc_model_options.get('exogenous_data', {'sources': {}}), context.as_of)
 
     def computed(stage, inputs, calculate):
@@ -1081,11 +1107,23 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
         calculation_log[stage] = {'reused': cached, 'elapsed_seconds': perf_counter() - started}
         return result
 
+    _cw_hdr = calc_model_options.get('context_window', {})
+    if isinstance(_cw_hdr, dict):
+        _groups: dict[int, list[str]] = {}
+        for _m, _d in _cw_hdr.items():
+            if _m.startswith('_'):
+                continue
+            _groups.setdefault(_d // 30, []).append(_m)
+        _cw_summary = ' / '.join(f'{",".join(ms)}={mo}개월' for mo, ms in sorted(_groups.items()))
+        _cw_header_line = f'  조회 기간(모델별): {_cw_summary}'
+    else:
+        _cw_header_line = f'  조회 기간: {_cw_hdr // 30}개월 ({_cw_hdr}일)'
+
     for product in PRODUCTS:
         stage = 'demand.' + product
         print('\n' + '=' * 70)
         print(f'▶ [수요예측] {product}')
-        print(f'  조회 기간: {lookup_months}개월 ({lookup_days}일) | Naive 모델은 비교 기준선으로 제공됩니다.')
+        print(_cw_header_line + ' | Naive 모델은 비교 기준선으로 제공됩니다.')
         print('=' * 70)
 
         candidates = computed(
@@ -1118,8 +1156,7 @@ def pipeline(observations, state, rules, context, calendar, tables, ratio, decis
         'status': 'comparison_only',
         'recalculation': calculation_log,
         'whitebox_theory': {
-            'lookup_months': lookup_months,
-            'lookup_days': lookup_days,
+            'context_window': calc_model_options.get('context_window'),
             'exogenous_audit': exo_audit,
         },
     }
@@ -2628,13 +2665,22 @@ def run_application(args, context, holidays):
         options['enforce_network'] = True
 
     # [수요예측 조회 기간(개월 수) 사전 확정 및 데이터 구간 동적 설정]
-    if options.get('lookup_months') is None and args.interactive and args.mode == 'run':
-        chosen_m, _ = prompt_lookup_months(args.interactive, default_months=12)
-        options['lookup_months'] = chosen_m
-    lookup_m = options.get('lookup_months') or 12
-    lookup_days = int(lookup_m) * 30
-    options['lookup_months'] = lookup_m
-    options['context_window'] = min(1024, max(15, lookup_days))
+    if options.get('lookup_months') is not None:
+        # --months N 플래그: 모든 모델에 동일 적용
+        lookup_days = int(options['lookup_months']) * 30
+        options['context_window'] = min(1024, max(15, lookup_days))
+    else:
+        # 모델별 개별 학습기간 프롬프트 (interactive run) 또는 자동 기본값
+        _adopted_opts = options.get('adopted_models') or {}
+        _all_demand_models = list(dict.fromkeys(
+            list(_adopted_opts.get('P1') or benchmark.DEMAND_IDS) +
+            list(_adopted_opts.get('P2') or benchmark.DEMAND_IDS)
+        ))
+        _show_prompt = args.interactive and args.mode == 'run'
+        _cw_dict = prompt_model_context_windows(_all_demand_models, _show_prompt)
+        _cw_dict['_default'] = max(_MODEL_DEFAULT_MONTHS.values()) * 30
+        options['context_window'] = _cw_dict
+        lookup_days = max(v for k, v in _cw_dict.items() if not k.startswith('_'))
     cutoff_date = context.as_of.date() - timedelta(days=lookup_days)
     active_observations = {}
     for p in PRODUCTS:
@@ -2654,7 +2700,7 @@ def run_application(args, context, holidays):
         except ImportError:
             pass
         data = json.loads(args.exogenous_file.read_text(encoding='utf-8'))
-        experiment_options = {k: v for k, v in options.items() if k not in ('exogenous_data', 'enable_beta_features', 'lookup_months')}
+        experiment_options = {k: v for k, v in options.items() if k not in ('exogenous_data', 'enable_beta_features')}
         if args.mode == 'optimize-context':
             args.output_root.mkdir(parents=True, exist_ok=True)
             plan = args.output_root / (run_id + '_context_plan.json')
@@ -2702,8 +2748,8 @@ def run_application(args, context, holidays):
             flush=True,
         )
     else:
-        print('성적 파일 자동 재생성: 기존 고정 모델·12주 검증 실행' if recover_scores else '공통 주간 walk-forward 검증 중…', flush=True)
-        wf_options = {k: v for k, v in options.items() if k != 'lookup_months'}
+        print(f'성적 파일 자동 재생성: 기존 고정 모델·{args.backtest_weeks}주 검증 실행' if recover_scores else '공통 주간 walk-forward 검증 중…', flush=True)
+        wf_options = dict(options)
         validation_options = dict(wf_options, in_process=True, progress=True) if recover_scores else wf_options
         backtests = {
             p: benchmark.walk_forward(
@@ -2762,7 +2808,7 @@ def run_application(args, context, holidays):
                 'calendar': calendar.to_dict(),
                 'processing': table_hash,
                 'ratio': ratio,
-                'model_options': {k: v for k, v in options.items() if k != 'lookup_months'},
+                'model_options': dict(options),
                 'backtest_weeks': args.backtest_weeks,
             },
             sort_keys=True,

@@ -92,7 +92,12 @@ def predict_candidate(model, observations, product, as_of, start, end, calendar,
     candidate = {'id': model, 'target': product, 'status': 'available', 'selectable': True, 'metrics': {}, 'reason': None}
     try:
         timestamp = parse_as_of(as_of)
-        window = options.get('context_window', 1024)
+        _cw = options.get('context_window', 1024)
+        if isinstance(_cw, dict):
+            _base = model.partition('+')[0]
+            window = _cw.get(model) or _cw.get(_base) or _cw.get('_default') or 180
+        else:
+            window = _cw
         if type(window) is not int or not 3 <= window <= 1024:
             raise ValueError('입력 구간은 3~1024개의 정수 관측 수여야 합니다')
         training = sorted([r for r in observations if r.get('close_confirmed') is True

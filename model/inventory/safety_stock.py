@@ -66,10 +66,10 @@ def compute_fg_safety_stock(prod: str, demand_series: dict, rules: dict, *, sigm
         elif vals:
             sigma = vals[0] * (0.0615 if prod == 'P1' else 0.0471)
         else:
-            sigma = 185000.0 * 0.0615 if prod == 'P1' else 65000.0 * 0.0471
+            sigma = 185000.0 * 0.0615 if prod == 'P1' else 140000.0 * 0.0471
     # P2(BTC 연동) 극단치 변동성 상한 클리핑 (CV 20% 초과 방지)
     _vals_for_mu = [float(v) for v in (demand_series or {}).values() if float(v) > 0]
-    _mu = mean(_vals_for_mu) if _vals_for_mu else (185000.0 if prod == 'P1' else 65000.0)
+    _mu = mean(_vals_for_mu) if _vals_for_mu else (185000.0 if prod == 'P1' else 140000.0)
     max_cv = 0.20 if prod == 'P2' else 0.30
     if _mu > 0:
         sigma = min(sigma, _mu * max_cv)
