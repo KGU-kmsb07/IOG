@@ -484,6 +484,29 @@ class Decisions:
             f"비교 기준: {criteria_desc}"
         )
         numbered = {str(i): c['id'] for i, c in enumerate(display, 1)}
+
+        demand_directions: dict[str, str | None] = {}
+        demand_dir_ratio: dict[str, str] = {}
+        if stage.startswith('demand.'):
+            for _c in candidates:
+                _fc = _c.get('forecast', {})
+                _end = _c.get('training_end', '')
+                _anchor = _c.get('anchor')
+                if not _fc or not _anchor:
+                    demand_directions[_c['id']] = None
+                    continue
+                _fv = [v for d, v in sorted(_fc.items()) if d > _end and v > 0]
+                if not _fv:
+                    demand_directions[_c['id']] = None
+                    continue
+                _ratio = (sum(_fv) / len(_fv) - _anchor) / _anchor
+                _top_dir = '↑' if _ratio > 0.001 else ('↓' if _ratio < -0.001 else '→')
+                demand_directions[_c['id']] = _top_dir
+                _up = sum(1 for v in _fv if v > _anchor * 1.001)
+                _dn = sum(1 for v in _fv if v < _anchor * 0.999)
+                _dominant_cnt = _up if _top_dir == '↑' else (_dn if _top_dir == '↓' else (len(_fv) - _up - _dn))
+                demand_dir_ratio[_c['id']] = f'{_dominant_cnt}/{len(_fv)}'
+
         for i, c in enumerate(display, 1):
             metric = c.get('metrics', {})
             key = metric_key
@@ -508,7 +531,10 @@ class Decisions:
                 'insufficient_data': '입력 부족',
             }
             status = '평가 기준 전용' if stage.startswith('demand.') and c['id'] == 'naive' else state_label.get(c.get('feasibility_status', c['status']), c['status'])
-            print(f'  {i:>2}. [{rank_label}] {label:<46} {status:<14} {value}')
+            _dir = demand_directions.get(c['id']) if stage.startswith('demand.') else None
+            _ratio_str = demand_dir_ratio.get(c['id'], '') if stage.startswith('demand.') else ''
+            dir_part = f' ({_dir},{_ratio_str})' if _dir and _ratio_str else (f' {_dir}' if _dir else '')
+            print(f'  {i:>2}. [{rank_label}] {label:<46}{dir_part} {status:<14} {value}')
             if c.get('production') is not None:
                 rows = c['production']
                 cmax_total = sum(r.get('makespan', 0) for r in rows)
