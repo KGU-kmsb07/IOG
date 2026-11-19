@@ -170,17 +170,17 @@ class DiscountValidationTests(unittest.TestCase):
         self.assertTrue(result['financial_reconciliation'])
         self.assertEqual(result['simulation']['totals']['revenue'],269376500)
 
-    def test_discount_choice_invalidates_endgame_only(self):
+    def test_discount_choice_preserves_upstream_stages(self):
         d=IOG.Decisions()
-        for stage,choice in [('inventory','lfl.none'),('ordering','mixed'),('discount','none'),('endgame','keep')]:d.change(stage,choice)
+        for stage,choice in [('inventory','lfl.none'),('ordering','mixed'),('discount','none')]:d.change(stage,choice)
         d.change('discount','another')
         self.assertEqual(d.selected,dict(inventory='lfl.none',ordering='mixed',discount='another'))
 
-    def test_discount_date_change_recomputes_endgame_even_if_demand_unchanged(self):
+    def test_discount_date_change_recomputes_discount_even_if_demand_unchanged(self):
         # Zero P1 demand isolates the date/price schedule from the demand path in the cache key.
         state=self.state();end=date(2026,11,7);cache={};decisions=IOG.Decisions()
         choices={'demand.P1':'sma3','demand.P2':'sma3','production.P1':'daily:neh','production.P2':'daily:neh',
-                 'inventory':'lfl.none','ordering':'mixed','discount':'continuous.0.1.0.fixed','endgame':'keep'}
+                 'inventory':'lfl.none','ordering':'mixed','discount':'continuous.0.1.0.fixed'}
         for stage in IOG.STAGES:decisions.change(stage,choices[stage])
         def forecast(observations,product,as_of,start,last,calendar,**options):
             return [dict(id='sma3',target=product,status='available',selectable=True,
@@ -193,7 +193,7 @@ class DiscountValidationTests(unittest.TestCase):
                 self.calendar,self.tables,.05,decisions,cache=cache)
             second=IOG.pipeline({'P1':[],'P2':[]},state,self.rules,IOG.build_context(as_of='2026-11-05T02:00:00+09:00',endgame_date=end),
                 self.calendar,self.tables,.05,decisions,cache=cache)
-        self.assertFalse(second['recalculation']['endgame']['reused'])
+        self.assertFalse(second['recalculation']['discount']['reused'])
         self.assertEqual(first['final']['discounts']['P1']['2026-11-05'],.1)
         self.assertEqual(second['final']['discounts']['P1']['2026-11-05'],0)
         self.assertEqual(second['final']['discounts']['P1']['2026-11-06'],.1)
