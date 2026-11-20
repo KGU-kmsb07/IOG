@@ -2,6 +2,10 @@
 토요일 23:59 기준 walk-forward 백테스트로 비교하고 선택된 모델로 종료일까지 예측한다."""
 import json
 import math
+import multiprocessing as mp
+import os
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from datetime import datetime, timedelta
 from pathlib import Path
 from time import perf_counter
@@ -11,6 +15,9 @@ from demand.exogenous import Covariates, build as build_covariates
 from settings.time import KST, date_range, parse_as_of, parse_date
 
 DAYS_PER_MONTH = 30
+AI_MODELS = ('chronos2', 'timesfm')
+# 풀 프로세스 1개가 chronos2 + timesfm(공변량 유·무)을 모두 올렸을 때의 최대 점유(측정값 + 여유)
+AI_PROCESS_BYTES = 3 * 2**30
 
 
 def candidates(profile_path, product):
@@ -90,26 +97,61 @@ def backtest_origins(observations, product, as_of, weeks, rules, calendar):
     return sorted(origins), actual
 
 
-def backtest(observations, product, models, as_of, rules, calendar, policy, exogenous, progress=print):
+def _one_thread():
+    # 프로세스마다 OpenMP 전 코어를 쓰면 코어 수² 스레드로 과부하. LightGBM 예측값은 스레드 수와 무관(1·3·전체 비트 동일 확인)
+    os.environ['OMP_NUM_THREADS'] = '1'
+
+
+def cpu_pool():
+    return ProcessPoolExecutor(os.cpu_count(), mp_context=mp.get_context('spawn'), initializer=_one_thread)
+
+
+def ai_pool():
+    """사전학습 모델(GPU, CUDA가 없으면 CPU) 전용 풀 — 프로세스마다 모델을 따로 올리므로 남은 VRAM(없으면 RAM)으로 개수를 제한.
+    spawn: 부모가 CUDA를 초기화한 뒤라 fork하면 자식에서 CUDA를 쓸 수 없다."""
+    import psutil
+    import torch
+    free = torch.cuda.mem_get_info()[0] if torch.cuda.is_available() else psutil.virtual_memory().available
+    workers = max(1, min(os.cpu_count(), free // AI_PROCESS_BYTES))
+    return ProcessPoolExecutor(workers, mp_context=mp.get_context('spawn'))
+
+
+def _origin_path(model, origin, observations, product, rules, calendar, policy, exogenous):
+    """백테스트 기준점 1개의 예측 — 풀 프로세스에서 실행. 반환: (경로, 초)."""
+    t0 = perf_counter()
+    cutoff = datetime.combine(origin, datetime.min.time(), tzinfo=KST).replace(hour=23, minute=59)
+    path = predict(model, observations, product, cutoff, origin + timedelta(days=7),
+                   rules, calendar, training_days(model, policy), exogenous)
+    return path, perf_counter() - t0
+
+
+def backtest(observations, product, models, as_of, rules, calendar, policy, exogenous, pools, progress=print):
+    """pools = {'cpu': 풀, 'ai': 풀} — (모델, 기준점)마다 병렬 실행."""
     origins, actual = backtest_origins(observations, product, as_of, policy['forecast']['backtest_weeks'],
                                        rules, calendar)
+    tasks = {}
+    for model in models:
+        pool = pools['ai' if model.partition('+')[0] in AI_MODELS else 'cpu']
+        for origin in origins:
+            args = (model, origin, observations, product, rules, calendar, policy, exogenous)
+            tasks[model, origin] = pool.submit(_origin_path, *args)
     results = {}
     for model in models:
-        t0 = perf_counter()
-        residuals, abs_pct, failure = {}, [], None
+        residuals, abs_pct, failure, seconds = {}, [], None, 0.0
         for origin in origins:
-            cutoff = datetime.combine(origin, datetime.min.time(), tzinfo=KST).replace(hour=23, minute=59)
             try:
-                path = predict(model, observations, product, cutoff, origin + timedelta(days=7),
-                               rules, calendar, training_days(model, policy), exogenous)
+                path, took = tasks[model, origin].result()
+            except BrokenProcessPool:
+                raise   # 워커가 죽은 것(메모리 부족 등)은 모델 실패가 아니다
             except Exception as exc:
                 failure = f'{origin}: {type(exc).__name__}: {exc}'
                 break
+            seconds += took
             for d in date_range(origin + timedelta(days=1), origin + timedelta(days=7)):
                 if _is_demand_day(product, d, rules, calendar):
                     residuals[d] = path[d] - actual[d]
                     abs_pct.append(abs(path[d] - actual[d]) / actual[d] * 100)
-        row = {'model': model, 'origins': len(origins), 'seconds': perf_counter() - t0,
+        row = {'model': model, 'origins': len(origins), 'seconds': seconds,
                'training_days': training_days(model, policy)}
         if failure:
             row.update(status='failed', reason=failure)

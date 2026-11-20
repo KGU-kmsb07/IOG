@@ -15,7 +15,7 @@
   "scheduling": {
     "ig_destruction": 4,
     "ig_temperature": 0.4,
-    "ig_time_rho_ms": 5,
+    "ig_patience": 150,
     "seed": 42
   },
   "discount": {

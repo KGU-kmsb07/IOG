@@ -36,8 +36,19 @@ def effective_demand(base, rate, elasticity):
 def optimize(window, opening, production, demand, rules, policy, terminal_value, floors, end_targets=None):
     """window: 날짜 리스트, opening: {p: 시작재고}, production: {(p, d): 생산량(개)},
     demand: {p: {d: 기본수요}}, terminal_value: {p: 마지막날 재고 1개의 가치},
-    floors: {(p, d): 마감재고 하한}, end_targets: {p: 종료일 마감재고 상한} (endgame 모드)."""
+    floors: {(p, d): 마감재고 하한}, end_targets: {p: 종료일 마감재고 상한} (endgame 모드).
+    제품끼리는 할인이 서로 영향을 주지 않으므로 제품별로 따로 푼다 — 같은 답이고, 두 제품을 한 MILP로 풀면 14일 이상에서
+    20분 넘게 걸리던 것이 제품별로는 1~2초다."""
     grid = rate_grid(policy['discount']['rate_step'])
+    rates = {}
+    for p in opening:
+        rates.update(_solve(window, {p: opening[p]}, production, demand, rules, policy, terminal_value, floors,
+                            end_targets and {p: end_targets[p]}, {(p, t): grid for t in range(len(window))}))
+    return rates
+
+
+def _solve(window, opening, production, demand, rules, policy, terminal_value, floors, end_targets, candidates):
+    """candidates: {(p, t): 고를 수 있는 할인율 목록}."""
     e = policy['discount']['elasticity']
     lb, ub, cost, integral = [], [], [], []
 
@@ -50,11 +61,11 @@ def optimize(window, opening, production, demand, rules, policy, terminal_value,
         price, hold, short = rules['price'][p], rules['fg_holding'], rules['shortage_unit']
         for t, d in enumerate(window):
             # 수요가 없는 날(P1 비거래일)은 할인이 의미 없으므로 0%만 둔다
-            choices[p, t] = list(range(len(grid))) if demand[p][d] > 0 else [0]
+            choices[p, t] = candidates[(p, t)] if demand[p][d] > 0 else [0.0]
             for k in choices[p, t]:
-                dk = effective_demand(demand[p][d], grid[k], e)
+                dk = effective_demand(demand[p][d], k, e)
                 w[p, t, k] = var(0, 1, short * dk, 1)
-                s[p, t, k] = var(0, dk, -(price * (1 - grid[k]) + short), 0)
+                s[p, t, k] = var(0, dk, -(price * (1 - k) + short), 0)
             last = t == len(window) - 1
             if last and end_targets is not None:
                 low, top = 0, end_targets[p]
@@ -70,7 +81,7 @@ def optimize(window, opening, production, demand, rules, policy, terminal_value,
         for t, d in enumerate(window):
             stock_cap += production[(p, d)]        # 그날 판매 전 재고의 상한 — big-M을 날짜별로 좁혀 수치 안정
             keys = choices[p, t]
-            dks = {k: effective_demand(demand[p][d], grid[k], e) for k in keys}
+            dks = {k: effective_demand(demand[p][d], k, e) for k in keys}
             for k in keys:
                 A[r, w[p, t, k]] = 1
             lo.append(1); hi.append(1); r += 1
@@ -105,5 +116,5 @@ def optimize(window, opening, production, demand, rules, policy, terminal_value,
     rates = {}
     for (p, t, k), wi in w.items():
         if res.x[wi] > 0.5:
-            rates[(p, window[t])] = grid[k]
+            rates[(p, window[t])] = k
     return rates

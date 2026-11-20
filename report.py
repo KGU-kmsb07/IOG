@@ -340,7 +340,7 @@ def _theory(result, registry):
         '<li><strong>생산 가능일</strong>: 주말 수요가 없는 제품(P1)은 거래일에만, 주말 수요가 있는 제품(P2)은 매일 '
         '(설정 DCODE_*_WEEKEND).</li>'
         f'<li><strong>상한</strong>: 하루 제품당 MAX_JOBS={_n(rules["max_jobs"])} Jobs.</li>'
-        '<li><strong>자재 도착 불가</strong>: 발주 MILP가 어떤 날 자재를 제때 들일 수 없다고 판단하면 그날 Jobs 상한을 고정하고 '
+        '<li><strong>자재 도착 불가</strong>: 새 발주가 닿기 전 날짜에 자재를 제때 들일 수 없다고 판단하면 그날 Jobs 상한을 고정하고 '
         f'다시 계산합니다. 부족분은 다음 날들의 Jobs 공식이 자동으로 따라잡습니다. 이번 실행 상한: {escape(cap_text)} '
         f'(반복 {supply["rounds"]}회).</li>'
         '<li><strong>자재 수지표</strong>: GR(총소요=BOM×생산량), SR(기발주 입고), PR(신규 발주 입고), OH(마감 재고), '
@@ -372,7 +372,7 @@ def _theory(result, registry):
     blocks.append(_detail('생산량 · SS* 목표재고 정책 & 자재 수지표 펼치기',
                           _card(reason, concept, formula, _code_links(refs, registry)), 'theory-production'))
 
-    # 4. 발주 MILP
+    # 4. 발주 DP
     order_rows = []
     for o in supply['orders']:
         cost = o['quantity'] * rules['unit_cost'][o['material']][o['mode']] + rules['order_cost'][o['material']][o['mode']]
@@ -381,28 +381,33 @@ def _theory(result, registry):
     order_cost = ', '.join(f'{m} {_n(c)}원' for m, by in rules['order_cost'].items() for mode, c in by.items()
                            if mode == 'normal')
     reason = (f'<p>발주마다 고정비({escape(order_cost)})가 들고, 미리 사두면 자재 유지비가 듭니다. 여기에 리드타임, '
-              '자재 안전재고 하한, M2의 일반/긴급 선택이 겹치므로, 규칙형(EOQ·L4L)이 아니라 <strong>계획 구간 전체를 한 번에 '
-              '푸는 혼합정수계획(MILP, HiGHS)</strong>으로 정합니다.</p>')
+              '자재 안전재고 하한, M2의 일반/긴급 선택이 겹치므로, 규칙형(EOQ·L4L)이 아니라 <strong>계획 구간 전체의 최소비용을 '
+              '정확히 구하는 동적계획법(Wagner–Whitin)</strong>으로 정합니다. 생산량이 정해지면 자재별 소요가 확정되므로 '
+              'M1·M2·M3를 따로 풉니다.</p>')
     concept = (
         '<ul>'
-        '<li><strong>변수</strong>: 자재·방식·날짜별 정수 발주량 q와 발주 여부 z(0/1), 자재 재고, 생산 삭감량.</li>'
-        '<li><strong>목적</strong>: 구매비 + 발주고정비 + 자재 유지비 + 생산 삭감 손실(판매가+품절비) 최소화.</li>'
+        '<li><strong>핵심 성질</strong>: 발주비가 고정비 + 단가×수량이면, 최적 계획은 재고가 하한선에 닿는 날에만 새 물량이 '
+        '도착합니다(Wagner &amp; Whitin 1958). 그래서 "이번 입고가 며칠분을 덮을지"만 고르면 되고, 34일 구간도 1초 안에 '
+        '정확한 최적이 나옵니다.</li>'
+        '<li><strong>목적</strong>: 구매비 + 발주고정비 + 자재 유지비 최소화. M2 일반/긴급은 도착일마다 그날 닿을 수 있는 '
+        '방식 중 싼 쪽(일반이 닿는 날부터는 긴급을 쓸 이유가 없음).</li>'
         '<li><strong>자재 SS* 하한</strong>: 일반 발주가 도착할 수 있는 날(일반 리드타임)부터 적용. 그 전에는 실제 소요만 '
         '맞추며, 긴급 발주는 생산이 끊길 때만 선택됩니다(하한을 긴급 리드부터 걸면 긴급 발주가 강제됨).</li>'
         '<li><strong>입력 완료 생산일</strong>: 이번 주에 이미 입력된 생산은 입력값으로 고정합니다. 자재가 모자라면 '
         '게임처럼 날짜 순서대로 자재가 닿는 Job 수만 생산(부분 생산)되는 것으로 계산합니다.</li>'
         '<li><strong>구매비 시점</strong>: 게임 원장 대조 결과 입고일에 청구됩니다. 계획 구간 안에서는 금액이 같습니다.</li>'
-        '<li><strong>생산 삭감</strong>은 자재가 물리적으로 도착할 수 없을 때만 선택됩니다(삭감 손실이 자재비보다 훨씬 큼).</li>'
+        '<li><strong>생산 삭감</strong>은 새 발주가 닿기 전(리드타임 안쪽)에 자재가 모자랄 때만 생기며, 게임처럼 날짜 순서대로 '
+        '자재가 닿는 Job만 생산합니다(M2 공용 부족은 두 제품에 똑같이 분할).</li>'
         '<li>종료 시 남는 자재는 이미 구매비로 목적함수에 들어가 있어 별도 패널티를 두지 않습니다.</li>'
         '</ul>')
     formula = _formula([
-        'min  Σ 단가·q + 발주고정비·z + Σ 자재유지비·재고 + Σ (판매가+품절비)·1Job·(1+T−t)·삭감   (앞날일수록 비싸게 = 게임처럼 날짜 순서로 자재 소진)',
-        's.t. 재고(t) = 재고(t−1) + 기발주입고(t) + Σ_mode q(t−L_mode) − BOM·1Job·(Jobs(t) − 삭감(t))',
-        '     재고(t) ≥ 자재 SS*(t),  q ≤ M·z,  q ∈ ℤ⁺,  z ∈ {0,1},  0 ≤ 삭감 ≤ Jobs',
+        '자재별  min  Σ (발주고정비 + 단가·q) + Σ 자재유지비·재고',
+        's.t. 재고(t) = 재고(t−1) + 기발주입고(t) + 신규입고(t) − BOM·1Job·Jobs(t),   재고(t) ≥ 자재 SS*(t)',
+        'DP:  F(j) = min_t [ F(t) + 발주비(t, t..j−1일 소요) + 유지비 ],   F(0) = 0   (t = 마지막 입고일)',
         f'이번 실행: 신규 발주 {len(supply["orders"])}건 · 반복 {supply["rounds"]}회',
     ]) + _table(['발주일', '자재', '방식', '수량', '입고일', '구매비+발주비(원)'], order_rows)
     refs = [('ordering.py', 'optimize_orders'), ('ordering.py', 'plan_supply')]
-    blocks.append(_detail('발주 · 자재 수지 MILP(HiGHS) 펼치기',
+    blocks.append(_detail('발주 · 동적계획법(Wagner–Whitin) 펼치기',
                           _card(reason, concept, formula, _code_links(refs, registry)), 'theory-ordering'))
 
     # 5. 스케줄링 & 노무비
@@ -419,6 +424,7 @@ def _theory(result, registry):
         sched_rows.append(_row([escape(_kdate(d)), p, len(s['sequence']), _n(st['NEH']),
                                 _n(st['IG']) if 'IG' in st else '—', f'{gain:.2f}%',
                                 f'{ig["iterations"]:,}회' if ig else '—',
+                                f'{_n(s["lower_bound"])} ({s["lower_bound"] // MAKESPAN_PER_HOUR}h)',
                                 f'{c["hours"]}h (잔업 {max(0, c["hours"] - regular)}h)',
                                 _n(c['labor'] + c['ext']), f'{s["seconds"]:.1f}s']))
     reason = ('<p>인건비는 Makespan으로 정해집니다(작업시간 = ⌊Makespan/100⌋). 같은 Jobs라도 순서에 따라 Makespan이 달라지므로, '
@@ -429,17 +435,18 @@ def _theory(result, registry):
         '<li><strong>NEH</strong> (Nawaz·Enscore·Ham 1983): 총 처리시간이 긴 Job부터 하나씩 꺼내 Makespan이 가장 작아지는 '
         '위치에 삽입. 삽입 평가는 Taillard(1990) 가속(앞/뒤 누적표)으로 위치 전체를 한 번에 계산합니다.</li>'
         f'<li><strong>Iterated Greedy</strong> (Ruiz &amp; Stützle 2007): d={cfg["ig_destruction"]}개 Job을 빼서 다시 최적 삽입 → '
-        f'삽입 지역탐색 → 나빠진 해도 온도 T에 따라 확률적으로 수용. 탐색시간은 Job 수에 비례(ρ={cfg["ig_time_rho_ms"]}).</li>'
+        f'삽입 지역탐색 → 나빠진 해도 온도 T에 따라 확률적으로 수용. 인건비 시간이 마지막으로 줄어든 뒤 {cfg["ig_patience"]}회 더 줄지 않거나, 이론 하한(Taillard 1993)의 시간에 닿으면 종료. '
+        '실행마다 같은 결과.</li>'
         '<li>입력 주간만 IG까지 돌리고, 그 뒤 날짜는 NEH 추정(참고용)입니다.</li>'
         '</ul>')
     formula = _formula([
         'C(i,j) = max(C(i−1,j), C(i,j−1)) + p(i,j),   Makespan = C(n, 20)',
-        f'IG 온도 T = {cfg["ig_temperature"]} · Σp / (n·m·10),   탐색시간 = {cfg["ig_time_rho_ms"]} · n · m / 2 ms,   수용확률 = exp(−Δ/T)',
+        f'IG 온도 T = {cfg["ig_temperature"]} · Σp / (n·m·10),   종료: 인건비 무절감 {cfg["ig_patience"]}회,   수용확률 = exp(−Δ/T)',
         f'인건비 = H·{_n(rules["labor_per_hour"])} + max(0, H−{regular})·{_n(rules["labor_per_hour"])}·{rules["ext_rate"]},  '
         f'H = ⌊Makespan/{MAKESPAN_PER_HOUR}⌋',
-    ]) + _table(['날짜', '제품', 'Jobs', 'NEH', 'IG', 'NEH 대비', 'IG 반복', '작업시간', '인건비(원)', '계산시간'],
+    ]) + _table(['날짜', '제품', 'Jobs', 'NEH', 'IG', 'NEH 대비', 'IG 반복', '하한(시간)', '작업시간', '인건비(원)', '계산시간'],
                 sched_rows)
-    refs = [('scheduling.py', n) for n in ('_heads', '_best_insertion', 'neh', '_insertion_local_search',
+    refs = [('scheduling.py', n) for n in ('_insertion_kernel', '_best_insertion', 'neh', '_insertion_local_search',
                                            'iterated_greedy', 'schedule')]
     refs.append(('rules.py', 'production_cost'))
     blocks.append(_detail('생산 순서 · NEH → Iterated Greedy & 인건비 펼치기',
@@ -751,7 +758,7 @@ def render_html(result, rows):
                            else ' (사용자 지정)')]) for p in PRODUCTS]
     selections.append(_row(['할인 모드', escape(MODE_LABELS[mode])]))
     strategy_html = (
-        '<h3>사용자가 선택한 항목</h3><p class="hint">5.0에서 사용자가 고르는 것은 수요모델과 할인 모드뿐이고, '
+        '<h3>사용자가 선택한 항목</h3><p class="hint">5.1에서 사용자가 고르는 것은 수요모델과 할인 모드뿐이고, '
         '나머지는 계산 결과입니다.</p>' + _table(['항목', '선택'], selections)
         + '<h3>주의</h3>' + ('<ul>' + ''.join(f'<li>{escape(w)}</li>' for w in result['warnings']) + '</ul>'
                             if result['warnings'] else '<p class="empty">없음</p>'))
@@ -815,7 +822,7 @@ def render_html(result, rows):
     if result['warnings']:
         warning = '<div class="warning"><strong>확인 필요</strong><ul>' + ''.join(
             f'<li>{escape(w)}</li>' for w in result['warnings']) + '</ul></div>'
-    header = (f'<header><span class="eyebrow">IOG 5.0</span><h1>입력값 + 참고자료</h1>'
+    header = (f'<header><span class="eyebrow">IOG 5.1</span><h1>입력값 + 참고자료</h1>'
               f'<p class="period">{escape(_kdate(today))} ~ {escape(_kdate(input_end))}'
               f'<span>(게임 종료: {escape(_kdate(endgame))})</span></p>'
               f'<p class="muted">{escape(meta["round_id"])} · {escape(meta["team"])} · 계산 기준시각 {escape(_kdate(as_of))}'
@@ -825,9 +832,9 @@ def render_html(result, rows):
               + warning + '</header>')
     return ('<!doctype html><html lang="ko"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f'<title>IOG 5.0 게임 입력 · {today}</title>' + KATEX + f'<style>{CSS}</style></head><body><main>'
+            f'<title>IOG 5.1 게임 입력 · {today}</title>' + KATEX + f'<style>{CSS}</style></head><body><main>'
             + header + '<nav role="tablist" aria-label="게임 입력 보고서">' + ''.join(nav) + '</nav>' + body
-            + '<footer><p>made by kgu-kmsb07 (IOG 5.0)</p></footer></main>'
+            + '<footer><p>made by kgu-kmsb07 (IOG 5.1)</p></footer></main>'
             f'<div id="copy-status" role="status" aria-live="polite"></div><script>{SCRIPT}</script></body></html>')
 
 

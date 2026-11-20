@@ -6,6 +6,8 @@ lightgbm>=4,<5
 exchange-calendars>=4.5,<5
 yfinance>=0.2.38,<2
 scikit-learn>=1.4,<2
+psutil>=5.9,<8
+numba>=0.60,<1
 
 # Deep Learning / Pretrained AI Models (Chronos & TimesFM)
 torch>=2.2,<3

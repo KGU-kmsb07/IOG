@@ -3,14 +3,15 @@ import random
 from datetime import date, timedelta
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 import discount as dsc
 import safety_stock as ssm
 from load import actual_flow, load_status, parse_status
-from ordering import optimize_orders, plan_supply
+from ordering import _lot_sizing, optimize_orders, plan_supply
 from rules import load_policy, load_rules, production_cost
-from scheduling import _best_insertion, iterated_greedy, load_tables, makespan, neh
+from scheduling import _best_insertion, iterated_greedy, load_tables, lower_bound, makespan, neh
 from settings.time import MarketCalendar, date_range
 from rules import MATERIALS, PRODUCTS, _read_settings
 from simulate import COST_KEYS, feasible_jobs, ledger_daily, reconcile_ledger, simulate
@@ -122,9 +123,17 @@ def test_makespan_and_taillard_insertion_match_brute_force():
 def test_neh_ig_never_worse_and_valid():
     P = TABLES['P2'][2]
     seq, c_neh = neh(P, list(range(40)))
-    seq2, c_ig, _ = iterated_greedy(P, seq, 4, 0.4, 1.0, random.Random(1))
+    seq2, c_ig, _ = iterated_greedy(P, seq, 4, 0.4, 30, random.Random(1))
     assert c_ig <= c_neh
     assert sorted(seq2) == list(range(40)) and makespan(P, seq2) == c_ig
+
+
+def test_ig_stop_is_deterministic_and_waits_patience():
+    P = TABLES['P1'][0]
+    seq, _ = neh(P, list(range(60)))
+    a = iterated_greedy(P, seq, 4, 0.4, 10, random.Random(1))
+    assert a == iterated_greedy(P, seq, 4, 0.4, 10, random.Random(1))   # 시간과 무관하게 같은 결과
+    assert a[2] >= 10                                                     # 절감 없이도 patience회는 돈다
 
 
 def test_ig_finds_optimum_on_small_instance():
@@ -132,8 +141,16 @@ def test_ig_finds_optimum_on_small_instance():
     jobs = list(range(6))
     best = min(_slow_makespan(P, list(p)) for p in itertools.permutations(jobs))
     seq, _ = neh(P, jobs)
-    _, c, _ = iterated_greedy(P, seq, 4, 0.4, 1.0, random.Random(1))
+    _, c, _ = iterated_greedy(P, seq, 4, 0.4, 30, random.Random(1))
     assert c == best
+
+
+def test_lower_bound_never_exceeds_optimum():
+    for p, wd in (('P1', 0), ('P2', 3)):
+        P = TABLES[p][wd]
+        jobs = list(range(7))
+        best = min(_slow_makespan(P, list(q)) for q in itertools.permutations(jobs))
+        assert lower_bound(P, jobs) <= best
 
 
 # ── 안전재고·생산량 ──────────────────────────────────────────────────────────
@@ -166,9 +183,9 @@ def test_production_plan_respects_trading_days_and_formula():
     assert jobs[('P2', days[0])] == 55 and jobs[('P2', days[1])] == 50
 
 
-# ── 발주 MILP ────────────────────────────────────────────────────────────────
+# ── 발주 DP ──────────────────────────────────────────────────────────────────
 
-def test_order_milp_covers_requirement_and_safety_stock():
+def test_orders_cover_requirement_and_safety_stock():
     days = date_range(date(2026, 11, 20), date(2026, 12, 4))
     jobs = {(p, d): (100 if p == 'P1' else 50) for p in ('P1', 'P2') for d in days}
     targets = {m: {d: 10_000 for d in days} for m in ('M1', 'M2', 'M3')}
@@ -187,7 +204,7 @@ def test_order_milp_covers_requirement_and_safety_stock():
                 assert stock[m] >= 10_000
 
 
-def test_order_milp_cuts_only_when_material_cannot_arrive():
+def test_orders_cut_only_when_material_cannot_arrive():
     days = date_range(date(2026, 11, 20), date(2026, 11, 30))
     jobs = {(p, d): (0 if p == 'P1' else 50) for p in ('P1', 'P2') for d in days}
     targets = {m: {d: 0 for d in days} for m in ('M1', 'M2', 'M3')}
@@ -203,6 +220,59 @@ def test_no_urgent_order_when_normal_lead_covers():
     targets = {m: {d: 10_000 for d in days} for m in ('M1', 'M2', 'M3')}
     orders, cuts = optimize_orders(days, jobs, {'M1': 0, 'M2': 800_000, 'M3': 10**7}, [], targets, RULES)
     assert not cuts and not [o for o in orders if o['mode'] == 'urgent']
+
+
+def _plan_cost(m, days, consume, opening, floors, orders):
+    stock, cost = opening, 0.0
+    for i, d in enumerate(days):
+        stock += sum(o['quantity'] for o in orders if o['arrival'] == d) - consume[i]
+        assert stock >= floors[i]
+        cost += RULES['material_holding'][m] * stock
+    return cost + sum(RULES['order_cost'][m][o['mode']] + RULES['unit_cost'][m][o['mode']] * o['quantity']
+                      for o in orders)
+
+
+def _milp_cost(m, consume, opening, floors):
+    """기준 정답: 같은 자재 문제를 MILP로 정확히 푼 최소비용."""
+    from scipy.optimize import Bounds, LinearConstraint, milp
+    T, h = len(consume), RULES['material_holding'][m]
+    arr = [(mode, t) for mode, lead in RULES['lead'][m].items() for t in range(lead, T)]
+    n, big = 2 * len(arr) + T, sum(consume) + max(floors)
+    cost = ([RULES['unit_cost'][m][mo] for mo, _ in arr] + [RULES['order_cost'][m][mo] for mo, _ in arr] + [h] * T)
+    A, lo, hi = [], [], []
+    for i in range(T):                      # 재고[i] − 재고[i−1] − Σ입고[i] = 기초(첫날) − 소요[i]
+        row = [0.0] * n
+        row[2 * len(arr) + i] = 1
+        if i:
+            row[2 * len(arr) + i - 1] = -1
+        for k, (_, t) in enumerate(arr):
+            if t == i:
+                row[k] = -1
+        rhs = (opening if i == 0 else 0) - consume[i]
+        A.append(row); lo.append(rhs); hi.append(rhs)
+    for k in range(len(arr)):               # 입고 ≤ M·발주여부
+        row = [0.0] * n
+        row[k], row[len(arr) + k] = 1, -big
+        A.append(row); lo.append(-np.inf); hi.append(0)
+    res = milp(cost, integrality=[1] * (2 * len(arr)) + [0] * T,
+               bounds=Bounds([0] * (2 * len(arr)) + floors, [big] * len(arr) + [1] * len(arr) + [np.inf] * T),
+               constraints=LinearConstraint(np.array(A), lo, hi))
+    assert res.status == 0
+    return res.fun
+
+
+def test_order_dp_matches_exact_milp_on_random_cases():
+    rng = random.Random(7)
+    days = date_range(date(2026, 11, 1), date(2026, 11, 12))
+    for _ in range(10):
+        for m in ('M1', 'M2', 'M3'):
+            consume = [rng.choice((0, rng.randrange(50_000, 400_000))) for _ in days]
+            first = min(RULES['lead'][m].values())
+            opening = sum(consume[:first]) + rng.randrange(0, 200_000)
+            floors = [rng.randrange(0, 60_000) if i >= RULES['lead'][m]['normal'] else 0 for i in range(len(days))]
+            orders = _lot_sizing(m, days, consume, [0] * len(days), opening, floors, RULES)
+            assert _plan_cost(m, days, consume, opening, floors, orders) == pytest.approx(
+                _milp_cost(m, consume, opening, floors), abs=1e-6)
 
 
 def test_locked_days_keep_entered_jobs_and_consume_in_date_order():
@@ -291,3 +361,4 @@ def test_simulator_costs_follow_game_rules():
     assert r['P2_sales'] == 2000 and r['P2_lost'] == 500 and r['stockout'] == 500 * 250
     assert r['revenue'] == 2000 * 350 and r['purchase'] == 100 * 30 and r['ordering'] == 1_000_000
     assert r['labor'] == 71 * 100_000 and r['ext'] == 1 * 100_000 and r['setup'] == 4_000_000
+

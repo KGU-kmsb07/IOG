@@ -91,7 +91,7 @@ def load_policy(path):
     required = {
         'forecast': ('training_months', 'backtest_weeks'),
         'safety_stock': ('endgame_residual_ratio',),
-        'scheduling': ('ig_destruction', 'ig_temperature', 'ig_time_rho_ms', 'seed'),
+        'scheduling': ('ig_destruction', 'ig_temperature', 'ig_patience', 'seed'),
         'discount': ('elasticity', 'elasticity_source', 'rate_step'),
     }
     for section, keys in required.items():

@@ -1,9 +1,10 @@
-"""IOG 5.0 — load → forecast → plan → output.
+"""IOG 5.1 — load → forecast → plan → output.
 사용자 선택은 수요모델과 할인 모드 두 가지뿐이고, 나머지는 계산 결과를 그대로 출력한다."""
 import argparse
 import sys
 import tempfile
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -31,10 +32,12 @@ PATHS = {
 }
 # 외생변수 5일 수익률 창(6관측)과 FRED 공표 지연(최대 12일)을 덮는 수집 여유분
 EXOGENOUS_BUFFER_DAYS = 30
+# IG 반복이 이만큼 이어지면 경고만 남긴다(멈추지 않음)
+IG_LONG_ITERATIONS = 400
 
 
 def parse_args(argv):
-    ap = argparse.ArgumentParser(description='IOG 5.0 Lean DSS')
+    ap = argparse.ArgumentParser(description='IOG 5.1 Lean DSS')
     ap.add_argument('--as-of', help='기준시각 ISO (기본: 지금, KST)')
     ap.add_argument('--week', choices=('current', 'next'), default='next', help='입력 대상 주간 (기본: 다음 주)')
     ap.add_argument('--model', action='append', default=[], metavar='P=ID', help='수요모델 지정, 예: P1=timesfm+fx')
@@ -62,15 +65,15 @@ def ask(question, options, default, interactive):
         print('   [입력 오류] 목록의 번호를 입력하세요.')
 
 
-def print_backtest(product, bt):
-    print(f'\n   [{product}] 백테스트 기준점 {len(bt["origins"])}개: {bt["origins"][0]} ~ {bt["origins"][-1]}')
-    print(f'   {"모델":<28}{"학습일":>6}{"MAE":>10}{"RMSE":>10}{"MAPE":>8}{"Bias":>10}')
+def print_backtest(product, bt, log=print):
+    log(f'\n   [{product}] 백테스트 기준점 {len(bt["origins"])}개: {bt["origins"][0]} ~ {bt["origins"][-1]}')
+    log(f'   {"모델":<28}{"학습일":>6}{"MAE":>10}{"RMSE":>10}{"MAPE":>8}{"Bias":>10}')
     for m, r in bt['models'].items():
         if r['status'] == 'ok':
-            print(f'   {m:<28}{r["training_days"]:>6}{r["MAE"]:>10,.0f}{r["RMSE"]:>10,.0f}'
+            log(f'   {m:<28}{r["training_days"]:>6}{r["MAE"]:>10,.0f}{r["RMSE"]:>10,.0f}'
                   f'{r["MAPE"]:>7.2f}%{r["Bias"]:>10,.0f}')
         else:
-            print(f'   {m:<28}{r["training_days"]:>6}  실패: {r["reason"][:70]}')
+            log(f'   {m:<28}{r["training_days"]:>6}  실패: {r["reason"][:70]}')
 
 
 def unit_variable_cost(product, production, rules):
@@ -87,30 +90,18 @@ def unit_variable_cost(product, production, rules):
     return material + labor / units
 
 
-def main(argv=None):
-    args = parse_args(argv if argv is not None else sys.argv[1:])
-    interactive = not args.yes
-    as_of = parse_as_of(args.as_of)
-    rules, policy = load_rules(PATHS['settings']), load_policy(PATHS['policy'])
-    state = load_status(PATHS['status'])
-    endgame = parse_date(PATHS['endgame'].read_text(encoding='utf-8').strip())
-    print(f'IOG 5.0 · {state["meta"]["round_id"]} {state["meta"]["team"]} · 기준시각 {as_of:%Y-%m-%d %H:%M} KST')
+def history_days(policy):
+    """학습창(가장 긴 모델) + 백테스트 주간 + 여유 2주 — 시세·외생변수를 이만큼 거슬러 받는다."""
+    max_window = max(policy['forecast']['training_months'].values()) * fc.DAYS_PER_MONTH
+    return max_window + (policy['forecast']['backtest_weeks'] + 2) * 7
 
-    if state['sys_today'] < as_of.date():
-        raise SystemExit(f'[중단] STATUS의 sys_today({state["sys_today"]})가 기준일({as_of.date()})보다 과거입니다. '
-                         '오늘자 STATUS를 다시 받아 status_raw.txt에 넣어 주세요.')
-    if state['plan_start'] > endgame:
-        raise SystemExit(f'[중단] 계획 시작일({state["plan_start"]})이 종료일({endgame}) 이후입니다.')
 
-    checks = reconcile_ledger(state, rules)
-    bad = [c for c in checks if not c['matched']]
-    if bad:
-        raise SystemExit(f'[중단] 게임 원장과 규칙 계산이 {len(bad)}건 불일치합니다. 첫 건: {bad[0]}')
-    print(f'원장 대조 {len(checks)}건 전부 일치 (마지막 실적일 {state["snapshot_day"]})')
-
-    verify_network_connection()
-    ctx = build_context(as_of=as_of, game_date=state['sys_today'], endgame_date=endgame,
-                        next_week=args.week == 'next')
+def plan(state, as_of, endgame, rules, policy, calendar, observations, exogenous, tables, *,
+         week='next', models=None, discount=None, interactive=False, log=print):
+    """상태(STATUS 또는 재현 테스트의 가상 상태) + 기준시각 → 예측·생산·발주·순서·할인 결정.
+    state: sys_today, plan_start, inventory, pending_orders, planned_production. 실전(main)과 재현 테스트가 같이 쓴다."""
+    models = models or {}
+    ctx = build_context(as_of=as_of, game_date=state['sys_today'], endgame_date=endgame, next_week=week == 'next')
     # 롤링 호라이즌: 매 실행 지금 ~ 종료일 전체를 계산하고, 입력은 이번 입력분만(발주는 오늘, 생산은 입력 주간).
     days = date_range(state['plan_start'], endgame)
     input_end = min(ctx.plan_end, endgame)
@@ -120,34 +111,22 @@ def main(argv=None):
     if missing:
         raise SystemExit(f'[중단] 입력이 끝난 {missing[0][1]} {missing[0][0]} 생산계획이 STATUS(Planned)에 없습니다. '
                          '게임이 대신 계획했을 수 있어 추정하지 않습니다. STATUS를 확인하세요.')
-    max_window = max(policy['forecast']['training_months'].values()) * fc.DAYS_PER_MONTH
-    history_days = max_window + (policy['forecast']['backtest_weeks'] + 2) * 7
-    calendar = MarketCalendar(as_of.date() - timedelta(days=history_days + EXOGENOUS_BUFFER_DAYS),
-                              endgame + timedelta(days=7))
-    if not calendar.source.endswith('/XKRX'):
-        raise SystemExit(f'[중단] XKRX 거래일 달력을 쓸 수 없습니다 ({calendar.reason}). '
-                         '평일 가정으로 대체하지 않습니다. exchange_calendars 설치를 확인하세요.')
-
-    # ── load ──
-    print('시세 수집 (yfinance) …', flush=True)
-    observations, market_check = load_market(rules, calendar, as_of, history_days, state)
-    print('외생변수 수집 …', flush=True)
-    with tempfile.TemporaryDirectory(prefix='iog5_') as tmp:
-        exogenous = fetch_sources(Path(tmp) / 'exogenous.json',
-                                  start=(as_of.date() - timedelta(days=history_days + EXOGENOUS_BUFFER_DAYS)).isoformat(),
-                                  end=as_of.date().isoformat())
 
     # ── forecast ──
-    chosen_cli = dict(item.split('=', 1) for item in args.model)
     forecasts = {}
-    print('\n[1] 수요예측 백테스트', flush=True)
+    log('\n[1] 수요예측 백테스트', flush=True)
+    # AI 풀은 최종 예측(이 프로세스에서 모델 로딩) 전에 닫아 VRAM을 비운다
+    # 제품별 스레드: 두 제품의 작업을 한꺼번에 풀에 넣는다(한 제품 결과를 기다리는 동안 다른 제품도 진행)
+    with fc.cpu_pool() as cpu, fc.ai_pool() as ai, ThreadPoolExecutor(len(PRODUCTS)) as each:
+        backtests = dict(zip(PRODUCTS, each.map(
+            lambda p: fc.backtest(observations[p], p, fc.candidates(PATHS['profile'], p), as_of, rules, calendar,
+                                  policy, exogenous, {'cpu': cpu, 'ai': ai}, progress=log), PRODUCTS)))
     for p in PRODUCTS:
-        models = fc.candidates(PATHS['profile'], p)
-        bt = fc.backtest(observations[p], p, models, as_of, rules, calendar, policy, exogenous)
-        print_backtest(p, bt)
+        bt = backtests[p]
+        print_backtest(p, bt, log)
         ok = [m for m, r in bt['models'].items() if r['status'] == 'ok']
-        if p in chosen_cli:
-            model = chosen_cli[p]
+        if p in models:
+            model = models[p]
             if model not in ok:
                 raise SystemExit(f'[중단] --model {p}={model}: 백테스트를 통과한 후보가 아닙니다 {ok}')
         else:
@@ -156,7 +135,7 @@ def main(argv=None):
         demand = fc.final_forecast(model, observations[p], p, as_of, days[0], days[-1], rules, calendar,
                                    policy, exogenous)
         forecasts[p] = {'model': model, 'backtest': bt, 'demand': demand}
-        print(f'   → {p}: {model}')
+        log(f'   → {p}: {model}')
 
     # ── plan: 안전재고 ──
     residuals = {p: forecasts[p]['backtest']['models'][forecasts[p]['model']]['residuals'] for p in PRODUCTS}
@@ -167,39 +146,41 @@ def main(argv=None):
     fg_t = {p: ssm.fg_targets(ss_fg[p], days, endgame, ratio, rules) for p in PRODUCTS}
     ss_m = ssm.material_safety_stock(sigma, rho, rules)
     mat_t = ssm.material_targets(ss_m, days, endgame, rules)
-    print(f'\n[2] 안전재고 Z*={ssm.z_star(rules):.4f} · ' + ', '.join(f'{p} σ={sigma[p]:,.0f} SS*={ss_fg[p]:,}' for p in PRODUCTS)
-          + ' · 자재 ' + ', '.join(f'{m} {v:,}' for m, v in ss_m.items()) + f' (ρ={rho:.3f})')
+    log(f'\n[2] 안전재고 Z*={ssm.z_star(rules):.4f} · ' + ', '.join(f'{p} σ={sigma[p]:,.0f} SS*={ss_fg[p]:,}' for p in PRODUCTS)
+        + ' · 자재 ' + ', '.join(f'{m} {v:,}' for m, v in ss_m.items()) + f' (ρ={rho:.3f})')
 
     # ── plan: 생산량 + 발주 ──
     demand = {p: forecasts[p]['demand'] for p in PRODUCTS}
     supply = plan_supply(days, demand, state['inventory'], state['pending_orders'], fg_t, mat_t, rules, calendar,
                          locked)
-    print(f'[3] 발주 MILP {supply["rounds"]}회 · 신규 발주 {len(supply["orders"])}건'
-          + (f' · 자재 부족으로 생산 상한 {len(supply["caps"])}건' if supply['caps'] else '')
-          + (f' · 입력 완료 생산일 {len({d for _, d in locked})}일 고정' if locked else ''))
+    log(f'[3] 발주 DP {supply["rounds"]}회 · 신규 발주 {len(supply["orders"])}건'
+        + (f' · 자재 부족으로 생산 상한 {len(supply["caps"])}건' if supply['caps'] else '')
+        + (f' · 입력 완료 생산일 {len({d for _, d in locked})}일 고정' if locked else ''))
 
     # ── plan: 순서 ──
-    tables, tables_sha = load_tables(PATHS['tables'], rules)
     schedules, cache = {}, {}
-    print('[4] 생산 순서 (입력 구간: NEH→IG, 이후: NEH)', flush=True)
-    for (p, d), jobs in sorted(supply['jobs'].items(), key=lambda kv: (kv[0][1], kv[0][0])):
-        if not jobs:
-            continue
-        full = d <= input_end
-        key = (p, d.weekday(), jobs, full)
-        if key not in cache:
-            cache[key] = schedule(tables[p][d.weekday()], jobs, policy, full=full, label=f'{p}-{d.weekday()}-{jobs}')
-            s = cache[key]
-            print(f'   {d} {p} {jobs:>3} Jobs  ' + ' → '.join(f'{k} {v:,}' for k, v in s['stages'].items())
-                  + f'  ({s["seconds"]:.1f}s)', flush=True)
-        schedules[(p, d)] = cache[key]
+    log('[4] 생산 순서 (입력 구간: NEH→IG, 이후: NEH)', flush=True)
+    todo = [((p, d), (p, d.weekday(), jobs, d <= input_end))
+            for (p, d), jobs in sorted(supply['jobs'].items(), key=lambda kv: (kv[0][1], kv[0][0])) if jobs]
+    with fc.cpu_pool() as pool:
+        for (p, d), key in todo:
+            if key not in cache:
+                cache[key] = pool.submit(schedule, tables[p][key[1]], key[2], policy, full=key[3],
+                                         label=f'{p}-{key[1]}-{key[2]}')
+        printed = set()
+        for (p, d), key in todo:
+            schedules[(p, d)] = s = cache[key].result()
+            if key not in printed:
+                printed.add(key)
+                log(f'   {d} {p} {key[2]:>3} Jobs  ' + ' → '.join(f'{k} {v:,}' for k, v in s['stages'].items())
+                    + f'  ({s["seconds"]:.1f}s)', flush=True)
     production = {k: {'jobs': len(s['sequence']), 'makespan': s['makespan']} for k, s in schedules.items()}
 
     # ── plan: 할인 ──
     orders = [*state['pending_orders'], *supply['orders']]
     elasticity = policy['discount']['elasticity']
     base_daily = simulate(days, state['inventory'], orders, production, demand, {}, rules, elasticity)
-    mode = args.discount or ask('할인 모드 선택', [(m, dsc.MODE_LABELS[m]) for m in dsc.MODES], 'none', interactive)
+    mode = discount or ask('할인 모드 선택', [(m, dsc.MODE_LABELS[m]) for m in dsc.MODES], 'none', interactive)
     rates = {}
     if mode != 'none':
         first = max(days[0], as_of.date() + timedelta(days=1))
@@ -221,7 +202,6 @@ def main(argv=None):
         rates = dsc.optimize(window, opening, units, {p: {d: demand[p][d] for d in window} for p in PRODUCTS},
                              rules, policy, terminal, floors, targets)
     daily = simulate(days, state['inventory'], orders, production, demand, rates, rules, elasticity)
-    total = summarize(daily)
 
     warnings = []
     by_day = {r['date']: r for r in daily}
@@ -236,6 +216,9 @@ def main(argv=None):
         other = next(q for q in PRODUCTS if q != p)
         if 'M2' in short and locked.get((other, d)):
             warnings.append(f'{d}: P1·P2가 함께 쓰는 M2 부족 — 게임 규칙대로 두 제품에 똑같이 나눠 계산')
+    for (p, d), s in schedules.items():
+        if s.get('ig', {}).get('iterations', 0) >= IG_LONG_ITERATIONS:
+            warnings.append(f'{d} {p}: 인건비 절감이 계속 나와 생산 순서 탐색이 {s["ig"]["iterations"]}회로 길어짐')
     for r in daily:
         for p in PRODUCTS:
             if r[f'{p}_lost']:
@@ -252,25 +235,73 @@ def main(argv=None):
             warnings.append(f'{o["date"]} {o["material"]} {o["mode"]}: 오늘 이미 입력된 {entry - o["quantity"]:,}개가 있어 '
                             f'게임에는 합계 {entry:,}개를 입력 (다시 입력하면 덮어씀)')
 
+    return {
+        'days': days, 'input_end': input_end, 'discount_mode': mode, 'locked': locked,
+        'forecast': forecasts,
+        'safety': {'critical_ratio': ssm.critical_ratio(rules), 'z_star': ssm.z_star(rules),
+                   'lead_days': rules['lead']['M2']['urgent'], 'sigma': sigma, 'rho': rho, 'fg': ss_fg,
+                   'fg_targets': fg_t, 'material': ss_m, 'material_targets': mat_t},
+        'production_days': {p: [d for d in days if ssm.production_allowed(p, d, rules, calendar)] for p in PRODUCTS},
+        'supply': supply, 'schedules': schedules, 'discounts': rates,
+        'daily': daily, 'summary': summarize(daily), 'warnings': warnings,
+    }
+
+
+def main(argv=None):
+    args = parse_args(argv if argv is not None else sys.argv[1:])
+    as_of = parse_as_of(args.as_of)
+    rules, policy = load_rules(PATHS['settings']), load_policy(PATHS['policy'])
+    state = load_status(PATHS['status'])
+    endgame = parse_date(PATHS['endgame'].read_text(encoding='utf-8').strip())
+    print(f'IOG 5.1 · {state["meta"]["round_id"]} {state["meta"]["team"]} · 기준시각 {as_of:%Y-%m-%d %H:%M} KST')
+
+    if state['sys_today'] < as_of.date():
+        raise SystemExit(f'[중단] STATUS의 sys_today({state["sys_today"]})가 기준일({as_of.date()})보다 과거입니다. '
+                         '오늘자 STATUS를 다시 받아 status_raw.txt에 넣어 주세요.')
+    if state['plan_start'] > endgame:
+        raise SystemExit(f'[중단] 계획 시작일({state["plan_start"]})이 종료일({endgame}) 이후입니다.')
+
+    checks = reconcile_ledger(state, rules)
+    bad = [c for c in checks if not c['matched']]
+    if bad:
+        raise SystemExit(f'[중단] 게임 원장과 규칙 계산이 {len(bad)}건 불일치합니다. 첫 건: {bad[0]}')
+    print(f'원장 대조 {len(checks)}건 전부 일치 (마지막 실적일 {state["snapshot_day"]})')
+
+    verify_network_connection()
+    history = history_days(policy)
+    calendar = MarketCalendar(as_of.date() - timedelta(days=history + EXOGENOUS_BUFFER_DAYS), endgame + timedelta(days=7))
+    if not calendar.source.endswith('/XKRX'):
+        raise SystemExit(f'[중단] XKRX 거래일 달력을 쓸 수 없습니다 ({calendar.reason}). '
+                         '평일 가정으로 대체하지 않습니다. exchange_calendars 설치를 확인하세요.')
+
+    # ── load ──
+    print('시세 수집 (yfinance) …', flush=True)
+    observations, market_check = load_market(rules, calendar, as_of, history, state)
+    print('외생변수 수집 …', flush=True)
+    with tempfile.TemporaryDirectory(prefix='iog5_') as tmp:
+        exogenous = fetch_sources(Path(tmp) / 'exogenous.json',
+                                  start=(as_of.date() - timedelta(days=history + EXOGENOUS_BUFFER_DAYS)).isoformat(),
+                                  end=as_of.date().isoformat())
+    tables, tables_sha = load_tables(PATHS['tables'], rules)
+
+    out = plan(state, as_of, endgame, rules, policy, calendar, observations, exogenous, tables, week=args.week,
+               models=dict(item.split('=', 1) for item in args.model), discount=args.discount,
+               interactive=not args.yes)
+    days, input_end, total = out['days'], out['input_end'], out['summary']
     result = {
         'meta': {'run_id': f'{datetime.now(KST):%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:8]}', 'as_of': as_of,
                  'round_id': state['meta']['round_id'], 'team': state['meta']['team'],
                  'sys_today': state['sys_today'], 'snapshot_day': state['snapshot_day'],
                  'plan_start': days[0], 'input_end': input_end, 'horizon_end': days[-1], 'endgame': endgame,
-                 'discount_mode': mode,
+                 'discount_mode': out['discount_mode'],
                  'net_profit_to_date': float(state['sections']['LEDGER_SUMMARY']['values']['net_profit']),
                  'status_sha256': state['source']['sha256'], 'tables_sha256': tables_sha,
                  'calendar': calendar.to_dict()},
         'rules': rules, 'policy': policy, 'market_check': market_check,
-        'forecast': forecasts,
-        'safety': {'critical_ratio': ssm.critical_ratio(rules), 'z_star': ssm.z_star(rules),
-                   'lead_days': rules['lead']['M2']['urgent'], 'sigma': sigma, 'rho': rho, 'fg': ss_fg,
-                   'fg_targets': fg_t, 'material': ss_m, 'material_targets': mat_t},
-        'state': {k: state[k] for k in ('inventory', 'pending_orders', 'planned_production')}, 'locked': locked,
-        'actuals': actual_flow(state), 'actual_pnl': ledger_daily(state),
-        'production_days': {p: [d for d in days if ssm.production_allowed(p, d, rules, calendar)] for p in PRODUCTS},
-        'supply': supply, 'schedules': schedules, 'discounts': rates,
-        'daily': daily, 'summary': total, 'checks': checks, 'warnings': warnings,
+        'state': {k: state[k] for k in ('inventory', 'pending_orders', 'planned_production')},
+        'actuals': actual_flow(state), 'actual_pnl': ledger_daily(state), 'checks': checks,
+        **{k: out[k] for k in ('forecast', 'safety', 'locked', 'production_days', 'supply', 'schedules',
+                               'discounts', 'daily', 'summary', 'warnings')},
     }
     run_dir = publish(PATHS['outputs'], result['meta']['run_id'], result)
 
@@ -285,11 +316,19 @@ def main(argv=None):
         else:
             print(f'   {r["date"]} 할인 {r["target"]} {r["discount"]:.0%} (전날 입력)')
     print(f'\n계획 구간 예상 손익 {total["profit"]:,.0f}원 · 예상 결품 {sum(total["lost_sales"].values()):,}개')
-    for w in warnings:
+    for w in out['warnings']:
         print(f'   ! {w}')
     print(f'\n산출물: {run_dir}')
     return run_dir
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception:
+        # 어느 단계든 실패했을 때 인터넷이 끊겨 있으면 그 탓으로 보고 한 줄만 띄우고 끈다. 다른 오류는 그대로 보여 준다.
+        try:
+            verify_network_connection()
+        except ConnectionError:
+            raise SystemExit('[중단] 인터넷 연결 안됨 — 연결을 확인한 뒤 다시 실행하세요.') from None
+        raise
