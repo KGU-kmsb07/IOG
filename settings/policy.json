@@ -1,0 +1,26 @@
+{
+  "forecast": {
+    "training_months": {
+      "wma3": 3,
+      "technical": 3,
+      "lightgbm": 6,
+      "chronos2": 6,
+      "timesfm": 6
+    },
+    "backtest_weeks": 6
+  },
+  "safety_stock": {
+    "endgame_residual_ratio": 0.3
+  },
+  "scheduling": {
+    "ig_destruction": 4,
+    "ig_temperature": 0.4,
+    "ig_time_rho_ms": 5,
+    "seed": 42
+  },
+  "discount": {
+    "elasticity": 1.0,
+    "elasticity_source": "교수님 안내 PDF 예시: 10% 할인 시 수요 100→110 (탄력도 1.0)",
+    "rate_step": 0.01
+  }
+}
