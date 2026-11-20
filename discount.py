@@ -66,8 +66,9 @@ def optimize(window, opening, production, demand, rules, policy, terminal_value,
     A = lil_matrix((len(opening) * len(window) * 4 + len(w), len(lb)))
     lo, hi, r = [], [], 0
     for p in opening:
-        stock_cap = opening[p] + sum(production[(p, d)] for d in window)
+        stock_cap = opening[p]
         for t, d in enumerate(window):
+            stock_cap += production[(p, d)]        # 그날 판매 전 재고의 상한 — big-M을 날짜별로 좁혀 수치 안정
             keys = choices[p, t]
             dks = {k: effective_demand(demand[p][d], grid[k], e) for k in keys}
             for k in keys:
@@ -84,7 +85,7 @@ def optimize(window, opening, production, demand, rules, policy, terminal_value,
                 A[r, s[p, t, k]] = 1
                 A[r, w[p, t, k]] = -dks[k]
                 lo.append(-np.inf); hi.append(0); r += 1
-            # 품절량 Σ(D_k·w_k − s_k) ≤ maxD·out,  재고 ≤ cap·(1 − out)
+            # 품절량 Σ(D_k·w_k − s_k) ≤ maxD·out,  재고 ≤ cap(t)·(1 − out)
             for k in keys:
                 A[r, w[p, t, k]] = dks[k]
                 A[r, s[p, t, k]] = -1
