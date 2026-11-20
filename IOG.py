@@ -128,6 +128,9 @@ def plan(state, as_of, endgame, rules, policy, calendar, observations, exogenous
     # 롤링 호라이즌: 매 실행 지금 ~ 종료일 전체를 계산하고, 입력은 이번 입력분만(발주는 오늘, 생산은 입력 주간).
     days = date_range(state['plan_start'], endgame)
     input_end = min(ctx.plan_end, endgame)
+    # 오늘 정산이 끝난 STATUS라도 자정 전이면 오늘 날짜로 발주가 들어간다(게임 기록: 정산 뒤 23시대 입력도 그날 발주)
+    early = max(0, (state['plan_start'] - state['sys_today']).days)
+    order_day = state['plan_start'] - timedelta(days=early)
     # 입력 주간 이전 날은 게임에 이미 입력이 끝나 바꿀 수 없다 — 입력값으로 고정
     locked = {(r['product'], r['date']): r['jobs'] for r in state['planned_production'] if r['date'] < ctx.plan_start}
     missing = [(p, d) for d in days if d < ctx.plan_start for p in PRODUCTS if (p, d) not in locked]
@@ -181,7 +184,7 @@ def plan(state, as_of, endgame, rules, policy, calendar, observations, exogenous
     # ── plan: 생산량 + 발주 ──
     demand = {p: forecasts[p]['demand'] for p in PRODUCTS}
     supply = plan_supply(days, demand, state['inventory'], state['pending_orders'], fg_t, mat_t, rules, calendar,
-                         locked)
+                         locked, early)
     log(f'[3] 발주 DP {supply["rounds"]}회 · 신규 발주 {len(supply["orders"])}건'
         + (f' · 자재 부족으로 생산 상한 {len(supply["caps"])}건' if supply['caps'] else '')
         + (f' · 입력 완료 생산일 {len({d for _, d in locked})}일 고정' if locked else ''))
@@ -260,12 +263,12 @@ def plan(state, as_of, endgame, rules, policy, calendar, observations, exogenous
             warnings.append(f'{row["date"]} {row["product"]}: 게임에 이미 입력된 계획 {row["jobs"]} Jobs → 이번 계획 {ours} Jobs')
     for o in supply['orders']:
         entry = entry_quantity(o, state['pending_orders'])
-        if o['date'] == days[0] and entry != o['quantity']:
+        if o['date'] == order_day and entry != o['quantity']:
             warnings.append(f'{o["date"]} {o["material"]} {o["mode"]}: 오늘 이미 입력된 {entry - o["quantity"]:,}개가 있어 '
                             f'게임에는 합계 {entry:,}개를 입력 (다시 입력하면 덮어씀)')
 
     return {
-        'days': days, 'input_end': input_end, 'discount_mode': mode, 'locked': locked,
+        'days': days, 'input_end': input_end, 'order_day': order_day, 'discount_mode': mode, 'locked': locked,
         'forecast': forecasts,
         'safety': {'critical_ratio': ssm.critical_ratio(rules), 'z_star': ssm.z_star(rules),
                    'lead_days': rules['lead']['M2']['urgent'], 'sigma': sigma, 'rho': rho, 'fg': ss_fg,
@@ -322,7 +325,8 @@ def main(argv=None):
         'meta': {'run_id': f'{datetime.now(KST):%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:8]}', 'as_of': as_of,
                  'round_id': state['meta']['round_id'], 'team': state['meta']['team'],
                  'sys_today': state['sys_today'], 'snapshot_day': state['snapshot_day'],
-                 'plan_start': days[0], 'input_end': input_end, 'horizon_end': days[-1], 'endgame': endgame,
+                 'plan_start': days[0], 'order_day': out['order_day'], 'input_end': input_end, 'horizon_end': days[-1],
+                 'endgame': endgame,
                  'discount_mode': out['discount_mode'],
                  'net_profit_to_date': float(state['sections']['LEDGER_SUMMARY']['values']['net_profit']),
                  'status_sha256': state['source']['sha256'], 'tables_sha256': tables_sha,
@@ -335,8 +339,14 @@ def main(argv=None):
     }
     run_dir = publish(PATHS['outputs'], result['meta']['run_id'], result)
 
-    print(f'\n[5] 이번 입력분 ({days[0]} ~ {input_end}) · 발주는 {days[0]} 하루분만, 이후 발주는 그날 다시 실행해 확정')
+    print(f'\n[5] 이번 입력분 ({days[0]} ~ {input_end}) · 발주는 {out["order_day"]} 하루분만(지금 입력), '
+          '이후 발주는 그날 다시 실행해 확정')
     for r in instruction_rows(result):
+        if r['status'] == 'locked' and r['kind'] == 'production':     # 오늘부터 보이게 — 이미 입력된 날은 표시만
+            entered = result['locked'][(r['target'], r['date'])]
+            print(f'   {r["date"]} 생산 {r["target"]} {entered:>3} Jobs  (게임에 입력 완료 · 바꾸지 않음'
+                  + (f', 자재 부족으로 {r["jobs"]} Jobs만 생산 예상)' if r['jobs'] != entered else ')'))
+            continue
         if r['status'] != 'input':
             continue
         if r['kind'] == 'production':

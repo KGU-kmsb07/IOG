@@ -201,11 +201,15 @@ def load_market(rules, calendar, as_of, history_days, state):
                                          interval='1d', auto_adjust=False)
         if hist.empty:
             raise ConnectionError(f'yfinance에서 {symbol} 시세를 받지 못했습니다')
-        rows = {}
+        rows, diffs = {}, []
         for stamp, close in hist['Close'].items():
+            game_day = stamp.date() if timing == 'krx_close' else stamp.date() + timedelta(days=1)
+            if game_day in state['realized_demand'][p]:   # 원장 실현수요가 정답 — 아래에서 원장 값을 쓴다
+                if close is not None and math.isfinite(float(close)) and float(close) > 0:
+                    diffs.append(math.floor(float(close)) - state['realized_demand'][p][game_day])   # 시세 대조용
+                continue   # yfinance가 그날 빈 값을 줘도 무관
             if close is None or not math.isfinite(float(close)) or float(close) <= 0:
                 raise ValueError(f'{symbol} {stamp.date()} 종가가 유효하지 않습니다: {close}')
-            game_day = stamp.date() if timing == 'krx_close' else stamp.date() + timedelta(days=1)
             if timing == 'krx_close' and not calendar.is_session(game_day):
                 raise ValueError(f'{symbol} {game_day}는 XKRX 거래일이 아닌데 시세가 있습니다')
             available = _available_at(game_day, timing, calendar)
@@ -214,10 +218,7 @@ def load_market(rules, calendar, as_of, history_days, state):
             rows[game_day] = {'date': game_day.isoformat(), 'value': float(math.floor(float(close))),
                               'available_at': available.isoformat(), 'source': f'yfinance:{symbol}'}
 
-        diffs = []
         for day, qty in state['realized_demand'][p].items():
-            if day in rows:
-                diffs.append(rows[day]['value'] - qty)
             rows[day] = {'date': day.isoformat(), 'value': float(qty),
                          'available_at': _available_at(day, timing, calendar).isoformat(),
                          'source': 'game_ledger'}

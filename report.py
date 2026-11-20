@@ -31,7 +31,7 @@ def entry_quantity(order, pending):
 
 
 def instruction_rows(result):
-    input_end, first = result['meta']['input_end'], result['meta']['plan_start']
+    input_end, first = result['meta']['input_end'], result['meta']['order_day']
     status = lambda d: 'input' if d <= input_end else 'projection'
     rows = []
     for (p, d), s in sorted(result['schedules'].items(), key=lambda kv: (kv[0][1], kv[0][0])):

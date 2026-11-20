@@ -19,10 +19,10 @@ from simulate import feasible_jobs
 UNLIMITED = 10**15   # 발주로 채울 수 있는 자재는 삭감 판단에서 제한하지 않는다
 
 
-def _shortage_cuts(days, jobs, opening, pending, rules):
+def _shortage_cuts(days, jobs, opening, pending, rules, early=0):
     """새 발주가 닿기 전 날짜의 자재 부족 → 게임 규칙대로 생산 가능한 Job 수, 모자라는 만큼 삭감."""
     ipj, products = rules['items_per_job'], list(rules['bom'])
-    first = {m: min(rules['lead'][m].values()) for m in rules['lead']}
+    first = {m: max(0, min(rules['lead'][m].values()) - early) for m in rules['lead']}
     stock, cuts = dict(opening), {}
     for i, d in enumerate(days[:max(first.values())]):
         for o in pending:
@@ -38,20 +38,20 @@ def _shortage_cuts(days, jobs, opening, pending, rules):
     return cuts
 
 
-def _lot_sizing(m, days, consume, arrivals, opening, floors, rules):
+def _lot_sizing(m, days, consume, arrivals, opening, floors, rules, early=0):
     """자재 m의 최소비용 발주. F[j] = 0..j-1일 소요를 덮는 최소비용, 마지막 입고일 t가 t..j-1일 소요를 덮는다."""
     T, h = len(days), rules['material_holding'][m]
     need, base = [], opening
     for i in range(T):                       # need[i] = i일까지 누적 신규 입고가 최소 이만큼 (하한 포함, 감소 안 함)
         base += arrivals[i] - consume[i]
         need.append(max(need[-1] if need else 0, floors[i] - base))
-    if any(need[:min(rules['lead'][m].values())]):
+    if any(need[:max(0, min(rules['lead'][m].values()) - early)]):
         raise RuntimeError(f'{m}: 새 발주가 닿기 전에 자재가 모자랍니다 (삭감 계산 오류)')
     demand = [need[0]] + [need[i] - need[i - 1] for i in range(1, T)]
 
     def cheapest(t, qty):                    # 도착일 t에 qty를 받는 가장 싼 방식
         options = [(rules['order_cost'][m][mode] + rules['unit_cost'][m][mode] * qty, mode)
-                   for mode, lead in rules['lead'][m].items() if lead <= t]
+                   for mode, lead in rules['lead'][m].items() if lead <= t + early]
         return min(options) if options else None
 
     F, choice = [0.0] + [float('inf')] * T, [None] * (T + 1)
@@ -79,10 +79,11 @@ def _lot_sizing(m, days, consume, arrivals, opening, floors, rules):
     return orders
 
 
-def optimize_orders(days, jobs, opening, pending, mat_targets, rules):
-    """반환: (신규 발주 목록, {(제품, 날짜): 삭감 Jobs})."""
+def optimize_orders(days, jobs, opening, pending, mat_targets, rules, early=0):
+    """반환: (신규 발주 목록, {(제품, 날짜): 삭감 Jobs}).
+    early = 첫 계획일보다 며칠 앞서 발주할 수 있는지 — 그날 정산 뒤라도 자정 전이면 그날 날짜로 발주가 들어간다(1)."""
     ipj, pos = rules['items_per_job'], {d: i for i, d in enumerate(days)}
-    cuts = _shortage_cuts(days, jobs, opening, pending, rules)
+    cuts = _shortage_cuts(days, jobs, opening, pending, rules, early)
     orders = []
     for m in rules['lead']:
         consume = [sum(rules['bom'][p][m] * ipj * (jobs[(p, d)] - cuts.get((p, d), 0)) for p in rules['bom'])
@@ -91,12 +92,12 @@ def optimize_orders(days, jobs, opening, pending, mat_targets, rules):
         for o in pending:
             if o['material'] == m and o['arrival'] in pos:
                 arrivals[pos[o['arrival']]] += o['quantity']
-        floors = [mat_targets[m][d] if i >= rules['lead'][m]['normal'] else 0 for i, d in enumerate(days)]
-        orders += _lot_sizing(m, days, consume, arrivals, opening[m], floors, rules)
+        floors = [mat_targets[m][d] if i >= rules['lead'][m]['normal'] - early else 0 for i, d in enumerate(days)]
+        orders += _lot_sizing(m, days, consume, arrivals, opening[m], floors, rules, early)
     return sorted(orders, key=lambda o: (o['date'], o['material'], o['mode'])), cuts
 
 
-def plan_supply(days, demand, opening, pending, fg_targets, mat_targets, rules, calendar, locked=None):
+def plan_supply(days, demand, opening, pending, fg_targets, mat_targets, rules, calendar, locked=None, early=0):
     """생산 Jobs(SS* 정책) ↔ 발주 DP 반복. 자재가 도착할 수 없어 삭감된 날은 상한을 고정하고
     Jobs를 다시 계산해 이후 날짜가 부족분을 따라잡게 한다. 상한은 줄어들기만 하므로 반드시 끝난다.
     locked={(p, day): 게임에 이미 입력된 Jobs} — 그날은 입력값을 쓰고, 상한은 게임의 부분 생산량이다."""
@@ -107,7 +108,7 @@ def plan_supply(days, demand, opening, pending, fg_targets, mat_targets, rules, 
     while True:
         rounds += 1
         jobs = production_plan(days, demand, fg_opening, fg_targets, rules, calendar, caps, locked)
-        orders, cuts = optimize_orders(days, jobs, mat_opening, pending, mat_targets, rules)
+        orders, cuts = optimize_orders(days, jobs, mat_opening, pending, mat_targets, rules, early)
         if not cuts:
             return {'jobs': jobs, 'orders': orders, 'caps': caps, 'rounds': rounds}
         changed = False
