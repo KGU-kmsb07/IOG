@@ -16,6 +16,7 @@ from settings.time import KST, date_range, parse_as_of, parse_date
 
 DAYS_PER_MONTH = 30
 AI_MODELS = ('chronos2', 'timesfm')
+BASELINE = 'naive'   # 어제 값 그대로 — 백테스트 표에 비교 기준으로만 싣고, 추천·선택 후보는 아니다
 # 풀 프로세스 1개가 chronos2 + timesfm(공변량 유·무)을 모두 올렸을 때의 최대 점유(측정값 + 여유)
 AI_PROCESS_BYTES = 3 * 2**30
 
@@ -33,6 +34,8 @@ def candidates(profile_path, product):
 def training_days(model, policy):
     family = model.partition('+')[0].split('.')[0]
     months = policy['forecast']['training_months']
+    if model == BASELINE:   # 마지막 값만 쓰므로 학습기간이 결과에 영향 없음
+        return min(months.values()) * DAYS_PER_MONTH
     if family not in months:
         raise ValueError(f'policy.json training_months에 {family} 학습기간이 없습니다')
     return months[family] * DAYS_PER_MONTH
@@ -162,10 +165,36 @@ def backtest(observations, product, models, as_of, rules, calendar, policy, exog
                        MAPE=sum(abs_pct) / len(abs_pct), Bias=sum(errs) / len(errs), residuals=residuals)
         results[model] = row
         progress(f'   {product} {model:<28} {row["status"]:<6} {row["seconds"]:6.1f}s')
-    ok = [m for m, r in results.items() if r['status'] == 'ok']
+    ok = [m for m, r in results.items() if r['status'] == 'ok' and m != BASELINE]
     if not ok:
         raise RuntimeError(f'{product}: 모든 후보 모델의 백테스트가 실패했습니다')
     return {'origins': origins, 'models': results, 'recommended': min(ok, key=lambda m: results[m]['MAE'])}
+
+
+def outlook(observations, product, models, as_of, rules, calendar, policy, exogenous, pools, n=7):
+    """후보마다 기준시각 이후 수요일 n개 예측의 방향 — 전날(첫날은 마지막 실제값) 대비 ↑ 상승, ↓ 하락, → 보합(±0.1% 이내)."""
+    known = [r for r in observations if parse_as_of(r['available_at']) <= as_of
+             and _is_demand_day(product, parse_date(r['date']), rules, calendar)]
+    end = min(parse_date(known[-1]['date']) + timedelta(days=3 * n), calendar.end)   # 휴장일이 끼어도 n개가 들어가게
+    tasks = {m: pools['ai' if m.partition('+')[0] in AI_MODELS else 'cpu'].submit(
+        predict, m, observations, product, as_of, end, rules, calendar, training_days(m, policy), exogenous)
+        for m in models}
+    out = {}
+    for m, task in tasks.items():
+        try:
+            path = [v for _, v in sorted(task.result().items())][:n]
+        except BrokenProcessPool:
+            raise
+        except Exception:
+            out[m] = '예측 실패'
+            continue
+        prev, arrows = known[-1]['value'], ''
+        for v in path:
+            r = (v - prev) / prev if prev else 0
+            arrows += '↑' if r > 0.001 else '↓' if r < -0.001 else '→'
+            prev = v
+        out[m] = arrows
+    return out
 
 
 def final_forecast(model, observations, product, as_of, start, end, rules, calendar, policy, exogenous):

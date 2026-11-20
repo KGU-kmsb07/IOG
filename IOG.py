@@ -65,13 +65,15 @@ def ask(question, options, default, interactive):
         print('   [입력 오류] 목록의 번호를 입력하세요.')
 
 
-def print_backtest(product, bt, log=print):
-    log(f'\n   [{product}] 백테스트 기준점 {len(bt["origins"])}개: {bt["origins"][0]} ~ {bt["origins"][-1]}')
-    log(f'   {"모델":<28}{"학습일":>6}{"MAE":>10}{"RMSE":>10}{"MAPE":>8}{"Bias":>10}')
+def print_backtest(product, bt, arrows, log=print):
+    log(f'\n   [{product}] 백테스트 기준점 {len(bt["origins"])}개: {bt["origins"][0]} ~ {bt["origins"][-1]}'
+        '  · 7일 방향 = 다음 수요일 7개 예측, 전날 대비 ↑ 상승 ↓ 하락 → 보합')
+    log(f'   {"모델":<28}{"학습일":>6}{"MAE":>10}{"RMSE":>10}{"MAPE":>8}{"Bias":>10}   7일 방향')
     for m, r in bt['models'].items():
         if r['status'] == 'ok':
             log(f'   {m:<28}{r["training_days"]:>6}{r["MAE"]:>10,.0f}{r["RMSE"]:>10,.0f}'
-                  f'{r["MAPE"]:>7.2f}%{r["Bias"]:>10,.0f}')
+                f'{r["MAPE"]:>7.2f}%{r["Bias"]:>10,.0f}   '
+                + ('(기준선: 어제 값 그대로, 선택 불가)' if m == fc.BASELINE else f'[{arrows.get(m, "")}]'))
         else:
             log(f'   {m:<28}{r["training_days"]:>6}  실패: {r["reason"][:70]}')
 
@@ -88,6 +90,27 @@ def unit_variable_cost(product, production, rules):
         raise ValueError(f'{product} 생산 계획이 없어 할인 잔여가치(변동비)를 계산할 수 없습니다')
     material = sum(rules['bom'][product][m] * rules['unit_cost'][m]['normal'] for m in MATERIALS)
     return material + labor / units
+
+
+def ask_training_months(policy, interactive):
+    """모델 계열별 학습기간(개월)을 묻는다. Enter = policy.json 값, 이번 실행에만 적용.
+    상한 34개월 = 1,020일(TimesFM이 보는 최대 1,024일 안쪽)."""
+    months = dict(policy['forecast']['training_months'])
+    if interactive:
+        print('\n▶ 모델별 학습기간 (Enter = 기본값, 단위: 개월, 1~34)')
+        for family, default in months.items():
+            while True:
+                try:
+                    raw = input(f'   {family:<10} Enter={default}개월: ').strip()
+                except EOFError:
+                    raw = ''
+                if not raw:
+                    break
+                if raw.isdigit() and 1 <= int(raw) <= 34:
+                    months[family] = int(raw)
+                    break
+                print('   [입력 오류] 1~34 사이 숫자를 입력하세요.')
+    return {**policy, 'forecast': {**policy['forecast'], 'training_months': months}}
 
 
 def history_days(policy):
@@ -118,23 +141,29 @@ def plan(state, as_of, endgame, rules, policy, calendar, observations, exogenous
     # AI 풀은 최종 예측(이 프로세스에서 모델 로딩) 전에 닫아 VRAM을 비운다
     # 제품별 스레드: 두 제품의 작업을 한꺼번에 풀에 넣는다(한 제품 결과를 기다리는 동안 다른 제품도 진행)
     with fc.cpu_pool() as cpu, fc.ai_pool() as ai, ThreadPoolExecutor(len(PRODUCTS)) as each:
+        pools = {'cpu': cpu, 'ai': ai}
         backtests = dict(zip(PRODUCTS, each.map(
-            lambda p: fc.backtest(observations[p], p, fc.candidates(PATHS['profile'], p), as_of, rules, calendar,
-                                  policy, exogenous, {'cpu': cpu, 'ai': ai}, progress=log), PRODUCTS)))
+            lambda p: fc.backtest(observations[p], p, [*fc.candidates(PATHS['profile'], p), fc.BASELINE], as_of, rules, calendar,
+                                  policy, exogenous, pools, progress=log), PRODUCTS)))
+        # 모델을 고르기 전 참고용 — 후보마다 다음 7개 수요일의 예측 방향(결정에는 쓰지 않음)
+        arrows = dict(zip(PRODUCTS, each.map(
+            lambda p: fc.outlook(observations[p], p, [m for m, r in backtests[p]['models'].items()
+                                                      if r['status'] == 'ok' and m != fc.BASELINE],
+                                 as_of, rules, calendar, policy, exogenous, pools), PRODUCTS)))
     for p in PRODUCTS:
         bt = backtests[p]
-        print_backtest(p, bt, log)
-        ok = [m for m, r in bt['models'].items() if r['status'] == 'ok']
+        print_backtest(p, bt, arrows[p], log)
+        ok = [m for m, r in bt['models'].items() if r['status'] == 'ok' and m != fc.BASELINE]
         if p in models:
             model = models[p]
             if model not in ok:
                 raise SystemExit(f'[중단] --model {p}={model}: 백테스트를 통과한 후보가 아닙니다 {ok}')
         else:
-            model = ask(f'{p} 수요모델 선택', [(m, f'{m} (MAE {bt["models"][m]["MAE"]:,.0f})') for m in ok],
+            model = ask(f'{p} 수요모델 선택', [(m, f'{m} (MAE {bt["models"][m]["MAE"]:,.0f}) [{arrows[p][m]}]') for m in ok],
                         bt['recommended'], interactive)
         demand = fc.final_forecast(model, observations[p], p, as_of, days[0], days[-1], rules, calendar,
                                    policy, exogenous)
-        forecasts[p] = {'model': model, 'backtest': bt, 'demand': demand}
+        forecasts[p] = {'model': model, 'backtest': bt, 'demand': demand, 'outlook': arrows[p]}
         log(f'   → {p}: {model}')
 
     # ── plan: 안전재고 ──
@@ -250,7 +279,8 @@ def plan(state, as_of, endgame, rules, policy, calendar, observations, exogenous
 def main(argv=None):
     args = parse_args(argv if argv is not None else sys.argv[1:])
     as_of = parse_as_of(args.as_of)
-    rules, policy = load_rules(PATHS['settings']), load_policy(PATHS['policy'])
+    rules = load_rules(PATHS['settings'])
+    policy = ask_training_months(load_policy(PATHS['policy']), not args.yes)
     state = load_status(PATHS['status'])
     endgame = parse_date(PATHS['endgame'].read_text(encoding='utf-8').strip())
     print(f'IOG 5.1 · {state["meta"]["round_id"]} {state["meta"]["team"]} · 기준시각 {as_of:%Y-%m-%d %H:%M} KST')

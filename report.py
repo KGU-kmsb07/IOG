@@ -558,7 +558,8 @@ def render_html(result, rows):
         f = result['forecast'][p]
         for m, r in f['backtest']['models'].items():
             name = escape(m) + (' <span class="badge">선택</span>' if m == f['model'] else '') \
-                + (' <span class="badge">추천</span>' if m == f['backtest']['recommended'] else '')
+                + (' <span class="badge">추천</span>' if m == f['backtest']['recommended'] else '') \
+                + (' <span class="badge">기준선 · 어제 값 그대로</span>' if m == 'naive' else '')
             if r['status'] == 'ok':
                 bt_rows.append(_row([p, name, f'{r["training_days"]}일', _n(r['MAE']), _n(r['RMSE']),
                                      f'{r["MAPE"]:.2f}%', _n(r['Bias'])]))
@@ -753,12 +754,16 @@ def render_html(result, rows):
                 + '<h3>비용 구성</h3>' + _table(['비용 항목', '금액(원)', '총비용 대비'], share_rows))
 
     # ── 선택·이론 탭
-    selections = [_row([f'{p} 수요모델', escape(result['forecast'][p]['model'])
-                        + (' (추천)' if result['forecast'][p]['model'] == result['forecast'][p]['backtest']['recommended']
-                           else ' (사용자 지정)')]) for p in PRODUCTS]
+    months = result['policy']['forecast']['training_months']
+    selections = [_row(['학습기간', escape(', '.join(f'{k} {v}개월' for k, v in months.items()))])]
+    selections += [_row([f'{p} 수요모델', escape(result['forecast'][p]['model'])
+                         + (' (추천)' if result['forecast'][p]['model'] == result['forecast'][p]['backtest']['recommended']
+                            else ' (사용자 지정)')
+                         + f' · 7일 방향 [{escape(result["forecast"][p].get("outlook", {}).get(result["forecast"][p]["model"], ""))}]'])
+                   for p in PRODUCTS]
     selections.append(_row(['할인 모드', escape(MODE_LABELS[mode])]))
     strategy_html = (
-        '<h3>사용자가 선택한 항목</h3><p class="hint">5.1에서 사용자가 고르는 것은 수요모델과 할인 모드뿐이고, '
+        '<h3>사용자가 선택한 항목</h3><p class="hint">5.1에서 사용자가 고르는 것은 학습기간·수요모델·할인 모드뿐이고, '
         '나머지는 계산 결과입니다.</p>' + _table(['항목', '선택'], selections)
         + '<h3>주의</h3>' + ('<ul>' + ''.join(f'<li>{escape(w)}</li>' for w in result['warnings']) + '</ul>'
                             if result['warnings'] else '<p class="empty">없음</p>'))
