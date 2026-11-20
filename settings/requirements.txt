@@ -1,7 +1,0 @@
-# Optional CPU comparison/calendar/HiGHS group; core CLI also runs with stdlib only.
-# Verified in the isolated Python 3.14 environment; see Lib_installer.py for foundation groups.
-numpy==2.5.4
-pandas==3.1.0
-scipy==1.18.1
-lightgbm==4.7.0
-exchange-calendars==4.13.2

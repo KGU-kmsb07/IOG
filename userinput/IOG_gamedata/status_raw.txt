@@ -2,7 +2,7 @@
 round_id=R2602C
 organization=KGU
 team=26_KGU_Team2
-sys_today=2026-11-19
+sys_today=2026-11-20
 sys_today_mode=AUTO
 
 [DEMAND_METRICS]
