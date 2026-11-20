@@ -1,23 +1,15 @@
 """Chronos-2 pretrained model adapter. Uses official pretrained weights with auto-download and caching."""
-from pathlib import Path
-from typing import Optional
-
 _PIPELINE_CACHE = {}
 
 
-def predict(values: list[float], horizon: int, checkpoint: Optional[str] = None, covariates=None) -> list[float]:
+def predict(values: list[float], horizon: int, covariates=None) -> list[float]:
     if horizon == 0:
         return []
     import torch
     from chronos import Chronos2Pipeline
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    if checkpoint is not None:
-        if not Path(checkpoint).exists():
-            raise FileNotFoundError(f"Chronos-2 체크포인트 경로가 존재하지 않습니다: {checkpoint}")
-        model_id_or_path = str(checkpoint)
-    else:
-        model_id_or_path = "amazon/chronos-2"
+    model_id_or_path = "amazon/chronos-2"
 
     cache_key = (model_id_or_path, device)
 

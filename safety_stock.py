@@ -98,18 +98,20 @@ def target_jobs(demand, opening, target, rules):
     return min(rules['max_jobs'], math.ceil(max(0, demand - opening + target) / ipj))
 
 
-def production_plan(days, demand, opening, targets, rules, calendar, caps=None):
-    """SS* 목표재고 정책으로 제품별 일별 Jobs를 전진 계산. caps={(p, day): 최대 Jobs}."""
-    caps = caps or {}
+def production_plan(days, demand, opening, targets, rules, calendar, caps=None, locked=None):
+    """SS* 목표재고 정책으로 제품별 일별 Jobs를 전진 계산.
+    caps={(p, day): 최대 Jobs}, locked={(p, day): 게임에 이미 입력된 Jobs (공식 대신 이 값)}."""
+    caps, locked = caps or {}, locked or {}
     ipj, jobs = rules['items_per_job'], {}
     for p in demand:
         stock = opening[p]
         for day in days:
             j = 0
-            if production_allowed(p, day, rules, calendar):
+            if (p, day) in locked:
+                j = locked[(p, day)]
+            elif production_allowed(p, day, rules, calendar):
                 j = target_jobs(demand[p][day], stock, targets[p][day], rules)
-                if (p, day) in caps:
-                    j = min(j, caps[(p, day)])
+            j = min(j, caps.get((p, day), j))
             jobs[(p, day)] = j
             available = stock + j * ipj
             stock = available - min(available, demand[p][day])

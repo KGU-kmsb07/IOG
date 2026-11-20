@@ -8,11 +8,12 @@ import pytest
 import discount as dsc
 import safety_stock as ssm
 from load import actual_flow, load_status, parse_status
-from ordering import optimize_orders
+from ordering import optimize_orders, plan_supply
 from rules import load_policy, load_rules, production_cost
 from scheduling import _best_insertion, iterated_greedy, load_tables, makespan, neh
 from settings.time import MarketCalendar, date_range
-from simulate import reconcile_ledger, simulate
+from rules import MATERIALS, PRODUCTS, _read_settings
+from simulate import COST_KEYS, feasible_jobs, ledger_daily, reconcile_ledger, simulate
 
 ROOT = Path(__file__).resolve().parents[1]
 RULES = load_rules(ROOT / "userinput/professor's files/IOG_program_setting.txt")
@@ -60,6 +61,36 @@ def test_actual_flow_rebuilds_stock_back_from_current():
     for a, b in zip(rows, rows[1:]):
         for p in ('P1', 'P2'):
             assert b[f'{p}_close'] == a[f'{p}_close'] + b[f'{p}_produced'] - b[f'{p}_sales'] >= 0
+
+
+def test_replay_reproduces_game_history():
+    """게임에 입력된 Jobs·실제 발주·실제 수요로 라운드 첫날부터 다시 돌리면 게임 원장과 매일 같아야 한다
+    (부분 생산 규칙, 입고 당일 투입, 생산 당일 판매, 비용 시점을 한꺼번에 확인)."""
+    days = date_range(min(r['date'] for r in STATE['ledger']), STATE['snapshot_day'])
+    mv = STATE['sections']['MATERIAL_MOVEMENTS']['rows']
+    # 초기 자재는 라운드 전날 입고 기록으로 들어온다
+    opening = {m: sum(int(r['in_qty']) for r in mv if r['material'] == m and r['in_date'] != 'NULL'
+                      and date.fromisoformat(r['in_date']) < days[0]) for m in MATERIALS}
+    init = _read_settings(ROOT / "userinput/professor's files/IOG_program_setting.txt")
+    assert opening == {m: int(init[f'{m}_INIT']) for m in MATERIALS}
+    opening.update({p: 0 for p in PRODUCTS})
+    orders = [{'material': o['material'], 'mode': o['order_type'].lower(), 'quantity': int(o['qty']),
+               'arrival': date.fromisoformat(o['delivered_date'])}
+              for o in STATE['sections']['MATERIAL_ORDERS']['rows'] if o['delivered_date'] not in ('None', 'NULL')]
+    production = {(r['product'], r['date']): {'jobs': r['jobs'], 'makespan': r['makespan']} for r in STATE['produced']}
+    demand = {p: {d: STATE['realized_demand'][p].get(d, 0) for d in days} for p in PRODUCTS}
+    rows = simulate(days, opening, orders, production, demand, {}, RULES, 0.0)
+    produced = {(r['product'], r['date']): r['produced_qty'] for r in STATE['produced']}
+    actual = {r['date']: r for r in actual_flow(STATE)}
+    ledger = {r['date']: r for r in ledger_daily(STATE)}
+    for r in rows:
+        d = r['date']
+        for p in PRODUCTS:
+            assert r[f'{p}_jobs'] * 1000 == produced.get((p, d), 0), (d, p)
+            assert r[f'{p}_close'] == actual[d][f'{p}_close'], (d, p)
+        for k in ('revenue', *COST_KEYS):
+            assert r[k] == pytest.approx(ledger[d][k]), (d, k)
+    assert all(rows[-1][f'{k}_close'] == STATE['inventory'][k] for k in (*PRODUCTS, *MATERIALS))
 
 
 def test_realized_demand_is_sales_plus_stockout():
@@ -142,7 +173,7 @@ def test_order_milp_covers_requirement_and_safety_stock():
     jobs = {(p, d): (100 if p == 'P1' else 50) for p in ('P1', 'P2') for d in days}
     targets = {m: {d: 10_000 for d in days} for m in ('M1', 'M2', 'M3')}
     opening = {'M1': 2_000_000, 'M2': 4_000_000, 'M3': 1_000_000}
-    orders, cuts, _ = optimize_orders(days, jobs, opening, [], targets, RULES)
+    orders, cuts = optimize_orders(days, jobs, opening, [], targets, RULES)
     assert not cuts
     stock = dict(opening)
     for i, d in enumerate(days):
@@ -152,7 +183,7 @@ def test_order_milp_covers_requirement_and_safety_stock():
         for m in stock:
             stock[m] -= sum(RULES['bom'][p][m] * 1000 * jobs[(p, d)] for p in ('P1', 'P2'))
             assert stock[m] >= 0
-            if i >= min(RULES['lead'][m].values()):
+            if i >= RULES['lead'][m]['normal']:
                 assert stock[m] >= 10_000
 
 
@@ -160,9 +191,30 @@ def test_order_milp_cuts_only_when_material_cannot_arrive():
     days = date_range(date(2026, 11, 20), date(2026, 11, 30))
     jobs = {(p, d): (0 if p == 'P1' else 50) for p in ('P1', 'P2') for d in days}
     targets = {m: {d: 0 for d in days} for m in ('M1', 'M2', 'M3')}
-    orders, cuts, _ = optimize_orders(days, jobs, {'M1': 0, 'M2': 10_000_000, 'M3': 60_000}, [], targets, RULES)
+    orders, cuts = optimize_orders(days, jobs, {'M1': 0, 'M2': 10_000_000, 'M3': 60_000}, [], targets, RULES)
     # M3 일반 리드타임 5일: 6만 개로 첫날 50 Jobs, 둘째 날 10 Jobs → 그 뒤 4일은 생산 불가
     assert sum(cuts.values()) == 40 + 50 * 3 and all(d < days[5] for _, d in cuts)
+
+
+def test_no_urgent_order_when_normal_lead_covers():
+    # M2 재고가 일반 리드(8일) 전까지 소요를 딱 맞추면, 안전재고 하한 때문에 긴급 발주를 사지 않는다
+    days = date_range(date(2026, 11, 20), date(2026, 12, 4))
+    jobs = {(p, d): (50 if p == 'P2' else 0) for p in ('P1', 'P2') for d in days}
+    targets = {m: {d: 10_000 for d in days} for m in ('M1', 'M2', 'M3')}
+    orders, cuts = optimize_orders(days, jobs, {'M1': 0, 'M2': 800_000, 'M3': 10**7}, [], targets, RULES)
+    assert not cuts and not [o for o in orders if o['mode'] == 'urgent']
+
+
+def test_locked_days_keep_entered_jobs_and_consume_in_date_order():
+    days = date_range(date(2026, 11, 20), date(2026, 11, 29))
+    cal = MarketCalendar(days[0], days[-1])
+    demand = {'P1': {d: 0 for d in days}, 'P2': {d: 50_000 for d in days}}
+    zero = {p: {d: 0 for d in days} for p in demand}
+    locked = {('P2', days[0]): 50, ('P2', days[1]): 50, ('P1', days[0]): 0, ('P1', days[1]): 0}
+    supply = plan_supply(days, demand, {'P1': 0, 'P2': 0, 'M1': 0, 'M2': 10**7, 'M3': 66_000}, [], zero,
+                         {m: {d: 0 for d in days} for m in ('M1', 'M2', 'M3')}, RULES, cal, locked)
+    # 게임처럼 첫날 50 Jobs를 다 만들고 남은 M3 16,000개로 둘째 날 16 Jobs
+    assert supply['jobs'][('P2', days[0])] == 50 and supply['jobs'][('P2', days[1])] == 16
 
 
 # ── 할인 ─────────────────────────────────────────────────────────────────────
@@ -214,11 +266,20 @@ def test_unreachable_endgame_target_is_an_error():
 
 # ── 시뮬레이터 ───────────────────────────────────────────────────────────────
 
-def test_simulator_stops_on_material_shortage():
-    d = date(2026, 11, 23)
-    with pytest.raises(RuntimeError, match='M3'):
-        simulate([d], {'P1': 0, 'P2': 0, 'M1': 0, 'M2': 10**7, 'M3': 0}, [],
-                 {('P2', d): {'jobs': 1, 'makespan': 100}}, {'P1': {d: 0}, 'P2': {d: 0}}, {}, RULES, 1.0)
+def test_simulator_partial_production_on_material_shortage():
+    d = date(2026, 11, 23)                           # 게임 규칙: 자재가 닿는 Job 수만 생산 (M3 2,500개 → 2 Jobs)
+    rows = simulate([d], {'P1': 0, 'P2': 0, 'M1': 0, 'M2': 10**7, 'M3': 2_500}, [],
+                    {('P2', d): {'jobs': 5, 'makespan': 100}}, {'P1': {d: 0}, 'P2': {d: 0}}, {}, RULES, 1.0)
+    assert rows[0]['P2_jobs'] == 2 and rows[0]['M3_close'] == 500 and rows[0]['P2_close'] == 2000
+
+
+def test_shared_m2_shortage_splits_equally():
+    stock = {'M1': 10**7, 'M2': 300_000, 'M3': 10**7}            # 2 Jobs당 M2 4,000 → 300,000이면 각 75 Jobs
+    assert feasible_jobs({'P1': 200, 'P2': 200}, stock, RULES) == {'P1': 75, 'P2': 75}
+    assert feasible_jobs({'P1': 200, 'P2': 30}, stock, RULES) == {'P1': 120, 'P2': 30}   # 남는 몫은 다른 쪽
+    odd = {'M1': 10**7, 'M2': 6_001, 'M3': 10**7}   # 3,000·3,000으로 나누고 1은 버림 → 각 1 Job (2,000), 6,001 전부면 3 Jobs 가능
+    assert feasible_jobs({'P1': 5, 'P2': 5}, odd, RULES) == {'P1': 1, 'P2': 1}
+    assert feasible_jobs({'P1': 100, 'P2': 50}, stock, RULES) == {'P1': 100, 'P2': 50}   # 모자라지 않으면 그대로
 
 
 def test_simulator_costs_follow_game_rules():

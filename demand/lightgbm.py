@@ -35,15 +35,14 @@ def features(values, product):
     raise ValueError(f'알 수 없는 제품: {product}')
 
 
-def predict(values, horizon, product='P1', *, extra_features=None, future_features=None, drop_dispersion=False):
+def predict(values, horizon, product='P1', *, extra_features=None, future_features=None):
     """Train the official LightGBM implementation; import failures are not substituted."""
     import lightgbm as lgb
     import numpy as np
     if len(values) < 90 or any(v <= 0 or not math.isfinite(v) for v in values):
         raise ValueError('LightGBM은 유효 관측 최소 90건 필요')
     def make_features(path, extra):
-        row = features(path, product)
-        return (row[:-2] if drop_dispersion else row) + list(extra)
+        return features(path, product) + list(extra)
     x, target = [], []
     for t in range(30, len(values)):
         x.append(make_features(values[:t], extra_features[t] if extra_features is not None else []))

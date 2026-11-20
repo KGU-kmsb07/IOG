@@ -8,41 +8,10 @@ import io
 import json
 import math
 from pathlib import Path
-import sys
-
-# 모듈 단독 실행(`python exogenous.py`) 시 프로젝트 루트를 sys.path에 자동 등록
-_project_root = Path(__file__).resolve().parent.parent.parent
-if str(_project_root) not in sys.path:
-    sys.path.insert(0, str(_project_root))
-
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from settings.time import KST, parse_as_of, parse_date
-
-
-EXOGENOUS_SPECS = {
-    'P1': {
-        'title': 'P1',
-        'variables': [
-            ('fx', '환율(USD/KRW)', 'KRW=X', 'Δln(FX_t) = ln(FX_t / FX_{t-5}) × 100'),
-            ('nasdaq', '나스닥(NASDAQ)', 'NASDAQCOM', 'Δln(NASDAQ_t) = ln(NQ_t / NQ_{t-5}) × 100'),
-            ('semiconductor', '반도체지수(SOX)', 'SOX', 'Δln(SOX_t) = ln(SOX_t / SOX_{t-5}) × 100'),
-        ],
-        'momentum_formula': 'M_P1(t) = 0.35·Δln(환율_t) + 0.35·Δln(나스닥_t) + 0.30·Δln(반도체_t)',
-        'adjustment_formula': 'D̂_P1(t+h) = D_base,P1(t+h) × [1 + α_P1 · tanh(M_P1(t) / 100)]',
-    },
-    'P2': {
-        'title': 'P2',
-        'variables': [
-            ('volume', '거래량(BTC Volume)', 'btc_volume', 'V_norm(t) = ln(1 + Volume_t)'),
-            ('funding', '펀딩비(Funding Rate)', 'funding', 'F_bp(t) = FundingRate_t × 10,000 (bp)'),
-            ('vix', '변동성지수(VIX)', 'VIXCLS', 'Δln(VIX_t) = ln(VIX_t / VIX_{t-5}) × 100'),
-        ],
-        'momentum_formula': 'M_P2(t) = 0.40·z(ln(1+거래량_t)) + 0.35·(펀딩비_t×10⁴) - 0.25·Δln(VIX_t)',
-        'adjustment_formula': 'D̂_P2(t+h) = D_base,P2(t+h) × [1 + α_P2 · tanh(M_P2(t) / 100)]',
-    },
-}
 
 
 def verify_network_connection(timeout: float = 3.0) -> dict:
@@ -110,7 +79,7 @@ def _fetch_yahoo_series(symbol: str, delay_days: int = 1, timeout: float = 10.0)
 
 
 def fetch_sources(path, start='2020-01-01', end=None):
-    """공식 외부 API에서 P1(환율·나스닥·반도체) 및 P2(거래량·펀딩비·VIX) 시계열을 수집한다."""
+    """공식 외부 API에서 P1(환율·나스닥·반도체) 및 P2(펀딩비·VIX) 시계열을 수집한다."""
     if end is None:
         end = str(date.today())
     sources = {}
@@ -202,20 +171,6 @@ def fetch_sources(path, start='2020-01-01', end=None):
     except Exception as exc:
         sources['funding'] = {'status': 'unavailable', 'endpoint': url, 'error': str(exc), 'observations': []}
 
-    # 4. 코인베이스 BTC 현물 거래량(BTC Volume)
-    try:
-        from prove.prove_validator import fetch_coinbase
-        data = fetch_coinbase(start, end)
-        sources['btc_volume'] = {
-            'status': 'downloaded',
-            'endpoint': 'https://api.exchange.coinbase.com/products/BTC-USD/candles',
-            'observations': [{'date': r['date'], 'value': r['volume'], 'available_at': r['available_at']} for r in data['observations']],
-            'availability_basis': 'UTC daily bucket end + 5 minutes research lag',
-            'vintage_verified': False,
-        }
-    except Exception as exc:
-        sources['btc_volume'] = {'status': 'unavailable', 'error': str(exc), 'observations': []}
-
     result = {'role': 'research_covariates', 'sources': sources, 'start': start, 'end': end}
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
@@ -245,70 +200,9 @@ class Covariates:
             raise ValueError(f'{name}: stale observation')
         if name == 'funding':
             return rows[-1]['value'] * 10000
-        if name == 'btc_volume':
-            return math.log1p(rows[-1]['value'])
         if len(rows) < 6 or rows[-6]['value'] <= 0 or rows[-1]['value'] <= 0:
             raise ValueError(f'{name}: insufficient return window')
         return math.log(rows[-1]['value'] / rows[-6]['value']) * 100
-
-    def audit_lookup(self, name, cutoff):
-        cutoff = parse_as_of(cutoff)
-        value = self.value(name, cutoff)
-        count = bisect_right(self.times.get(name, []), cutoff)
-        width = 1 if name in ('funding', 'btc_volume') else 6
-        used = self.rows[name][count - width:count]
-        source = self.data['sources'][name]
-        return {
-            'source': name,
-            'cutoff': cutoff.isoformat(),
-            'feature_value': value,
-            'used_observations': [dict(row) for row in used],
-            'configured_time_gate_passed': all(parse_as_of(r['available_at']) <= cutoff for r in used),
-            'availability_basis': source.get('availability_basis', 'not_recorded'),
-            'publication_time_verified': source.get('publication_time_verified') is True,
-            'vintage_verified': source.get('vintage_verified') is True,
-            'strict_point_in_time_verified': source.get('publication_time_verified') is True and source.get('vintage_verified') is True,
-        }
-
-
-def audit_exogenous_summary(exogenous_data: dict, as_of) -> dict:
-    """P1·P2 외생변수 최신 관측치와 모멘텀 산출 수식을 감사 리포트로 반환한다."""
-    cov = Covariates(exogenous_data or {'sources': {}})
-    cutoff = parse_as_of(as_of)
-    summary = {}
-    for product, spec in EXOGENOUS_SPECS.items():
-        items = []
-        for key, label, series, formula in spec['variables']:
-            val, latest_date, status = None, '미수집', 'missing'
-            try:
-                val = round(cov.value(series, cutoff), 4)
-                count = bisect_right(cov.times.get(series, []), cutoff)
-                if count:
-                    latest_date = cov.rows[series][count - 1]['date']
-                status = 'verified'
-            except Exception:
-                rows = exogenous_data.get('sources', {}).get(series, {}).get('observations', [])
-                if rows:
-                    latest_date = rows[-1]['date']
-                    raw_val = float(rows[-1]['value'])
-                    val = round(math.log1p(raw_val) if series == 'btc_volume' else raw_val, 4)
-                    status = 'available_latest'
-            items.append({
-                'key': key,
-                'label': label,
-                'series': series,
-                'formula': formula,
-                'value': val,
-                'latest_date': latest_date,
-                'status': status,
-            })
-        summary[product] = {
-            'title': spec['title'],
-            'momentum_formula': spec['momentum_formula'],
-            'adjustment_formula': spec['adjustment_formula'],
-            'variables': items,
-        }
-    return summary
 
 
 def build(training, future_dates, as_of, groups, source=None, *, lag_external=False):
@@ -334,7 +228,6 @@ def build(training, future_dates, as_of, groups, source=None, *, lag_external=Fa
         'nasdaq': ['NASDAQCOM'],
         'semiconductor': ['SOX'],
         'funding': ['funding'],
-        'volume': ['btc_volume'],
         'vix': ['VIXCLS'],
     }
     for group in groups:
@@ -350,19 +243,4 @@ def build(training, future_dates, as_of, groups, source=None, *, lag_external=Fa
         'groups': list(groups),
         'as_of': parse_as_of(as_of).isoformat(),
     }
-
-
-if __name__ == '__main__':
-    print('=' * 60)
-    print('[exogenous.py] 시장 외생변수 실시간 연결 및 수집 테스트')
-    print('=' * 60)
-    conn = verify_network_connection(timeout=5.0)
-    print(f'네트워크 연결 검증: 정상 ({conn["verified_endpoint"]})')
-    test_start = (datetime.now(KST).date() - timedelta(days=365)).strftime('%Y-%m-%d')
-    sources = fetch_sources(Path('/tmp/test_exo.json'), test_start, datetime.now(KST).strftime('%Y-%m-%d'))
-    audit = audit_exogenous_summary(sources, datetime.now(KST).isoformat())
-    for p in ('P1', 'P2'):
-        print(f'\n▶ {audit[p]["title"]}:')
-        for v in audit[p]['variables']:
-            print(f'  • {v["label"]:<16}: {v["formula"]:<38} [값: {v["value"]} ({v["latest_date"]})]')
 

@@ -11,14 +11,42 @@ from discount import effective_demand
 from rules import MATERIALS, PRODUCTS, production_cost
 
 
+def feasible_jobs(planned, stock, rules):
+    """게임의 부분 생산: 자재가 닿는 Job 수만 생산. 공용 자재(M2)가 모자라면 두 제품에 똑같이 나눈다
+    (교수님 확인: 우선순위 없음). 한쪽이 몫보다 덜 쓰면 남는 양은 다른 쪽이 쓰고,
+    둘 다 모자라 똑같이 나눌 때 나눠떨어지지 않는 나머지(1001 → 500·500의 1)는 버린다."""
+    ipj, jobs = rules['items_per_job'], dict(planned)
+    for m in MATERIALS:
+        users = [p for p in PRODUCTS if rules['bom'][p][m] and jobs[p]]
+        if len(users) == 1:
+            p = users[0]
+            jobs[p] = min(jobs[p], stock[m] // (rules['bom'][p][m] * ipj))
+    for m in MATERIALS:
+        users = [p for p in PRODUCTS if rules['bom'][p][m] and jobs[p]]
+        if len(users) < 2:
+            continue
+        need = {p: jobs[p] * rules['bom'][p][m] * ipj for p in users}
+        if sum(need.values()) <= stock[m]:
+            continue
+        share = stock[m] // len(users)
+        small = [p for p in users if need[p] <= share]
+        big = [p for p in users if need[p] > share]
+        left = stock[m] - sum(need[p] for p in small)
+        for p in big:
+            jobs[p] = (left // len(big)) // (rules['bom'][p][m] * ipj)
+    return jobs
+
+
 def simulate(days, opening, orders, production, demand, discounts, rules, elasticity):
     """orders: 기발주+신규 [{material, mode, quantity, arrival}], production: {(p, d): {'jobs', 'makespan'}},
-    discounts: {(p, d): rate}. 자재가 모자라면 계획 오류로 중단한다."""
+    discounts: {(p, d): rate}. 자재가 모자라면 게임처럼 자재가 닿는 Job 수만 생산한다(부분 생산).
+    makespan은 실제 생산될 Job 기준이어야 한다 — 계획 흐름에서는 plan_supply가 부분 생산을 미리 반영한다."""
     ipj = rules['items_per_job']
     stock = dict(opening)
     rows, cumulative = [], 0.0
     for d in days:
-        row = {'date': d, **{f'{m}_arrival': 0 for m in MATERIALS}}
+        row = {'date': d, **{f'{m}_arrival': 0 for m in MATERIALS},
+               **{f'{p}_{k}': 0 for p in PRODUCTS for k in ('jobs', 'makespan')}}
         purchase = ordering = 0.0
         for o in orders:
             if o['arrival'] == d:
@@ -28,18 +56,16 @@ def simulate(days, opening, orders, production, demand, discounts, rules, elasti
                 row[f'{o["material"]}_arrival'] += o['quantity']
         setup = labor = ext = 0.0
         active = 0
+        granted = feasible_jobs({p: (production.get((p, d)) or {'jobs': 0})['jobs'] for p in PRODUCTS}, stock, rules)
         for p in PRODUCTS:
             plan = production.get((p, d))
-            jobs = plan['jobs'] if plan else 0
+            jobs = granted[p]
             row[f'{p}_jobs'] = jobs
-            row[f'{p}_makespan'] = plan['makespan'] if plan else 0
+            row[f'{p}_makespan'] = plan['makespan'] if jobs else 0
             if jobs:
                 active += 1
                 for m in MATERIALS:
-                    need = rules['bom'][p][m] * ipj * jobs
-                    if need > stock[m]:
-                        raise RuntimeError(f'{d} {p} {jobs} Jobs: {m} 필요 {need:,} > 재고 {stock[m]:,}')
-                    stock[m] -= need
+                    stock[m] -= rules['bom'][p][m] * ipj * jobs
                 c = production_cost(p, plan['makespan'], rules)
                 setup, labor, ext = setup + c['setup'], labor + c['labor'], ext + c['ext']
                 stock[p] += jobs * ipj
@@ -97,6 +123,40 @@ def _parse(kind, text):
     return [float(x) for x in m.groups()]
 
 
+COST_KEYS = ('purchase', 'ordering', 'setup', 'labor', 'ext', 'job_change', 'fg_holding', 'material_holding', 'stockout')
+
+
+def ledger_daily(state):
+    """원장 → 날짜별 매출·비용 항목(simulate 행과 같은 열 이름)."""
+    days = {}
+    for row in state['ledger']:
+        r = days.setdefault(row['date'], {'date': row['date'], 'revenue': 0.0, **{k: 0.0 for k in COST_KEYS}})
+        a, text = row['action'], row['description']
+        r['revenue'] += row['revenue']
+        if a.startswith('SALES_INVENTORY_'):
+            r['fg_holding'] += row['expense']
+        elif a.startswith('MATERIAL_INVENTORY_'):
+            r['material_holding'] += row['expense']
+        elif a.startswith('STOCKOUT_'):
+            r['stockout'] += row['expense']
+        elif a.startswith('MATERIAL_PURCHASE_'):
+            qty, unit, fixed = _parse('PURCHASE', text)
+            r['purchase'] += qty * unit
+            r['ordering'] += fixed
+        elif a == 'PRODUCTION_JOB_CHANGE':
+            r['job_change'] += row['expense']
+        elif a.startswith('PRODUCTION_'):
+            _, labor, ext, setup = _parse('PRODUCTION', text)
+            r['labor'] += labor
+            r['ext'] += ext
+            r['setup'] += setup
+    rows = [days[d] for d in sorted(days)]
+    for r in rows:
+        r['expense'] = sum(r[k] for k in COST_KEYS)
+        r['profit'] = r['revenue'] - r['expense']
+    return rows
+
+
 def reconcile_ledger(state, rules):
     """원장 한 줄 한 줄을 설정 파일 규칙으로 다시 계산해 대조. 반환: 체크 행 목록."""
     checks = []
@@ -107,7 +167,6 @@ def reconcile_ledger(state, rules):
 
     produced = {(r['date'], r['product']): r for r in state['produced']}
     delivered = [r for r in state['sections']['MATERIAL_ORDERS']['rows'] if r['delivered_date'] not in ('NULL', 'None', '')]
-    ipj = rules['items_per_job']
     for row in state['ledger']:
         a, d, text = row['action'], row['date'], row['description']
         if m := re.fullmatch(r'SALES_(P\d)', a):

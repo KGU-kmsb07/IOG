@@ -64,7 +64,6 @@ def load_rules(path):
         'max_jobs': integer('MAX_JOBS'),
         'machines': integer('NUM_MACHINES'),
         'max_stock': integer('MAX_STOCK'),
-        'min_stock': integer('MIN_STOCK'),
         'price': {p: number(f'PRICE_PER_UNIT_{p}') for p in PRODUCTS},
         'dcode': {p: raw(f'DCODE_{p}') for p in PRODUCTS},
         'weekend_demand': {p: boolean(f'DCODE_{p}_WEEKEND') for p in PRODUCTS},

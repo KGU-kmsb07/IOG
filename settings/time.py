@@ -49,19 +49,6 @@ class RunContext:
     plan_end: date
     endgame_date: date
 
-    def to_dict(self) -> dict:
-        return {
-            "timezone": "Asia/Seoul",
-            "as_of": self.as_of.isoformat(),
-            "game_date": self.game_date.isoformat(),
-            "plan_start": self.plan_start.isoformat(),
-            "plan_end": self.plan_end.isoformat(),
-            "endgame_date": self.endgame_date.isoformat(),
-            "plan_exceeds_endgame": self.plan_end > self.endgame_date,
-            "endgame_inclusion_and_settlement": "unverified",
-            "planning_calendar": "sunday_to_saturday; not clipped to unverified endgame rules",
-        }
-
 
 def build_context(
     *,
@@ -78,30 +65,11 @@ def build_context(
 
 class MarketCalendar:
     """XKRX helper with explicit source/coverage; weekday fallback is scenario-only."""
-    def __init__(self, start, end, *, holidays=(), schedule=None, as_of=None):
+    def __init__(self, start, end):
         self.start, self.end = start, end
-        self.holidays = set(holidays)
-        self.schedule = schedule
         self.exchange = None
-        self.verified = False
         self.reason = None
         self.source = 'weekday_fallback'
-        if schedule is not None:
-            if parse_date(schedule['start']) > start or parse_date(schedule['end']) < end:
-                raise ValueError('명시적 달력의 범위가 부족합니다')
-            if not schedule.get('source') or 'known_at' not in schedule:
-                raise ValueError('달력 source/known_at 필요')
-            if as_of is not None and parse_as_of(schedule['known_at']) > parse_as_of(as_of):
-                raise ValueError('as-of 이후 알려진 달력')
-            self.sessions = {parse_date(k): parse_as_of(v) for k, v in schedule['sessions'].items()}
-            for day, close in self.sessions.items():
-                if close.date() != day or day.weekday() >= 5:
-                    raise ValueError('잘못된 KRX 세션/종가 시각')
-            self.source = schedule['source']
-            if type(schedule.get('verified', False)) is not bool:
-                raise ValueError('달력 verified는 불리언이어야 합니다')
-            self.verified = schedule.get('verified', False)
-            return
         try:
             import exchange_calendars as xc
             self.exchange = xc.get_calendar('XKRX', start=start.isoformat(), end=end.isoformat())
@@ -115,10 +83,6 @@ class MarketCalendar:
         day = parse_date(day) if isinstance(day, str) else day
         if day < self.start or day > self.end:
             raise ValueError(f'달력 범위 밖: {day}')
-        if day in self.holidays:
-            return False
-        if self.schedule is not None:
-            return day in self.sessions
         if self.exchange is not None:
             # Requested coverage can begin/end on a holiday outside the first/last session.
             return day in self.session_dates
@@ -128,15 +92,12 @@ class MarketCalendar:
         day = parse_date(day) if isinstance(day, str) else day
         if not self.is_session(day):
             return None
-        if self.schedule is not None:
-            return self.sessions[day]
         if self.exchange is not None:
             return self.exchange.session_close(day.isoformat()).to_pydatetime().astimezone(KST)
         return datetime(day.year, day.month, day.day, 15, 30, tzinfo=KST)
 
     def to_dict(self):
-        return {'source': self.source, 'verified': self.verified, 'reason': self.reason,
-                'start': str(self.start), 'end': str(self.end), 'additional_holidays': sorted(map(str, self.holidays))}
+        return {'source': self.source, 'reason': self.reason, 'start': str(self.start), 'end': str(self.end)}
 
 
 def date_range(start, end):

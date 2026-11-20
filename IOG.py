@@ -13,11 +13,11 @@ import safety_stock as ssm
 from demand.exogenous import fetch_sources, verify_network_connection
 from load import actual_flow, load_market, load_status
 from ordering import plan_supply
-from report import instruction_rows, publish
+from report import entry_quantity, instruction_rows, publish
 from rules import MATERIALS, PRODUCTS, load_policy, load_rules, production_cost
 from scheduling import load_tables, schedule
 from settings.time import KST, MarketCalendar, build_context, date_range, parse_as_of, parse_date
-from simulate import reconcile_ledger, simulate, summarize
+from simulate import ledger_daily, reconcile_ledger, simulate, summarize
 
 ROOT = Path(__file__).resolve().parent
 PATHS = {
@@ -52,7 +52,7 @@ def ask(question, options, default, interactive):
         print(f'   {i}) {label}' + ('  ← 추천' if value == default else ''))
     while True:
         try:
-            raw = input(f'   번호 선택 (Enter = 추천): ').strip()
+            raw = input('   번호 선택 (Enter = 추천): ').strip()
         except EOFError:
             raw = ''
         if not raw:
@@ -111,8 +111,15 @@ def main(argv=None):
     verify_network_connection()
     ctx = build_context(as_of=as_of, game_date=state['sys_today'], endgame_date=endgame,
                         next_week=args.week == 'next')
+    # 롤링 호라이즌: 매 실행 지금 ~ 종료일 전체를 계산하고, 입력은 이번 입력분만(발주는 오늘, 생산은 입력 주간).
     days = date_range(state['plan_start'], endgame)
     input_end = min(ctx.plan_end, endgame)
+    # 입력 주간 이전 날은 게임에 이미 입력이 끝나 바꿀 수 없다 — 입력값으로 고정
+    locked = {(r['product'], r['date']): r['jobs'] for r in state['planned_production'] if r['date'] < ctx.plan_start}
+    missing = [(p, d) for d in days if d < ctx.plan_start for p in PRODUCTS if (p, d) not in locked]
+    if missing:
+        raise SystemExit(f'[중단] 입력이 끝난 {missing[0][1]} {missing[0][0]} 생산계획이 STATUS(Planned)에 없습니다. '
+                         '게임이 대신 계획했을 수 있어 추정하지 않습니다. STATUS를 확인하세요.')
     max_window = max(policy['forecast']['training_months'].values()) * fc.DAYS_PER_MONTH
     history_days = max_window + (policy['forecast']['backtest_weeks'] + 2) * 7
     calendar = MarketCalendar(as_of.date() - timedelta(days=history_days + EXOGENOUS_BUFFER_DAYS),
@@ -146,7 +153,7 @@ def main(argv=None):
         else:
             model = ask(f'{p} 수요모델 선택', [(m, f'{m} (MAE {bt["models"][m]["MAE"]:,.0f})') for m in ok],
                         bt['recommended'], interactive)
-        demand = fc.final_forecast(model, observations[p], p, as_of, days[0], endgame, rules, calendar,
+        demand = fc.final_forecast(model, observations[p], p, as_of, days[0], days[-1], rules, calendar,
                                    policy, exogenous)
         forecasts[p] = {'model': model, 'backtest': bt, 'demand': demand}
         print(f'   → {p}: {model}')
@@ -165,9 +172,11 @@ def main(argv=None):
 
     # ── plan: 생산량 + 발주 ──
     demand = {p: forecasts[p]['demand'] for p in PRODUCTS}
-    supply = plan_supply(days, demand, state['inventory'], state['pending_orders'], fg_t, mat_t, rules, calendar)
+    supply = plan_supply(days, demand, state['inventory'], state['pending_orders'], fg_t, mat_t, rules, calendar,
+                         locked)
     print(f'[3] 발주 MILP {supply["rounds"]}회 · 신규 발주 {len(supply["orders"])}건'
-          + (f' · 자재 도착 불가로 생산 상한 {len(supply["caps"])}건' if supply['caps'] else ''))
+          + (f' · 자재 부족으로 생산 상한 {len(supply["caps"])}건' if supply['caps'] else '')
+          + (f' · 입력 완료 생산일 {len({d for _, d in locked})}일 고정' if locked else ''))
 
     # ── plan: 순서 ──
     tables, tables_sha = load_tables(PATHS['tables'], rules)
@@ -215,22 +224,40 @@ def main(argv=None):
     total = summarize(daily)
 
     warnings = []
+    by_day = {r['date']: r for r in daily}
+    ipj = rules['items_per_job']
     for (p, d), cap in sorted(supply['caps'].items(), key=lambda kv: (kv[0][1], kv[0][0])):
-        warnings.append(f'{d} {p}: 자재가 제때 도착할 수 없어 생산을 {cap} Jobs로 제한')
+        if (p, d) not in locked:
+            warnings.append(f'{d} {p}: 자재가 제때 도착할 수 없어 생산을 {cap} Jobs로 제한')
+            continue
+        short = [m for m in MATERIALS if rules['bom'][p][m] and by_day[d][f'{m}_close'] < rules['bom'][p][m] * ipj]
+        warnings.append(f'{d} {p}: 이미 입력된 {locked[(p, d)]} Jobs 중 {"·".join(short)} 부족으로 {cap} Jobs만 생산 예상 '
+                        '(게임 부분 생산)')
+        other = next(q for q in PRODUCTS if q != p)
+        if 'M2' in short and locked.get((other, d)):
+            warnings.append(f'{d}: P1·P2가 함께 쓰는 M2 부족 — 게임 규칙대로 두 제품에 똑같이 나눠 계산')
     for r in daily:
         for p in PRODUCTS:
             if r[f'{p}_lost']:
                 warnings.append(f'{r["date"]} {p}: 예상 결품 {r[f"{p}_lost"]:,}개')
     for row in state['planned_production']:
+        if (row['product'], row['date']) in locked:
+            continue
         ours = production.get((row['product'], row['date']), {'jobs': 0})['jobs']
         if row['jobs'] != ours:
             warnings.append(f'{row["date"]} {row["product"]}: 게임에 이미 입력된 계획 {row["jobs"]} Jobs → 이번 계획 {ours} Jobs')
+    for o in supply['orders']:
+        entry = entry_quantity(o, state['pending_orders'])
+        if o['date'] == days[0] and entry != o['quantity']:
+            warnings.append(f'{o["date"]} {o["material"]} {o["mode"]}: 오늘 이미 입력된 {entry - o["quantity"]:,}개가 있어 '
+                            f'게임에는 합계 {entry:,}개를 입력 (다시 입력하면 덮어씀)')
 
     result = {
         'meta': {'run_id': f'{datetime.now(KST):%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:8]}', 'as_of': as_of,
                  'round_id': state['meta']['round_id'], 'team': state['meta']['team'],
                  'sys_today': state['sys_today'], 'snapshot_day': state['snapshot_day'],
-                 'plan_start': days[0], 'input_end': input_end, 'endgame': endgame, 'discount_mode': mode,
+                 'plan_start': days[0], 'input_end': input_end, 'horizon_end': days[-1], 'endgame': endgame,
+                 'discount_mode': mode,
                  'net_profit_to_date': float(state['sections']['LEDGER_SUMMARY']['values']['net_profit']),
                  'status_sha256': state['source']['sha256'], 'tables_sha256': tables_sha,
                  'calendar': calendar.to_dict()},
@@ -239,15 +266,15 @@ def main(argv=None):
         'safety': {'critical_ratio': ssm.critical_ratio(rules), 'z_star': ssm.z_star(rules),
                    'lead_days': rules['lead']['M2']['urgent'], 'sigma': sigma, 'rho': rho, 'fg': ss_fg,
                    'fg_targets': fg_t, 'material': ss_m, 'material_targets': mat_t},
-        'state': {k: state[k] for k in ('inventory', 'pending_orders', 'planned_production')},
-        'actuals': actual_flow(state),
+        'state': {k: state[k] for k in ('inventory', 'pending_orders', 'planned_production')}, 'locked': locked,
+        'actuals': actual_flow(state), 'actual_pnl': ledger_daily(state),
         'production_days': {p: [d for d in days if ssm.production_allowed(p, d, rules, calendar)] for p in PRODUCTS},
         'supply': supply, 'schedules': schedules, 'discounts': rates,
         'daily': daily, 'summary': total, 'checks': checks, 'warnings': warnings,
     }
     run_dir = publish(PATHS['outputs'], result['meta']['run_id'], result)
 
-    print(f'\n[5] 이번 입력분 ({days[0]} ~ {input_end})')
+    print(f'\n[5] 이번 입력분 ({days[0]} ~ {input_end}) · 발주는 {days[0]} 하루분만, 이후 발주는 그날 다시 실행해 확정')
     for r in instruction_rows(result):
         if r['status'] != 'input':
             continue

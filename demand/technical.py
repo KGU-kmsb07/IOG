@@ -2,7 +2,6 @@
 import math
 from statistics import pstdev
 
-STRATEGIES = ('technical.trend', 'technical.rsi')
 ALL_STRATEGIES = ('technical.trend', 'technical.rsi', 'technical.macd', 'technical.bollinger')
 
 

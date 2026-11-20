@@ -24,18 +24,27 @@ KOR_WEEKDAYS = '월화수목금토일'
 MODE_KOR = {'normal': '일반', 'urgent': '긴급'}
 
 
+def entry_quantity(order, pending):
+    """게임은 같은 날 같은 자재·방식 발주를 다시 입력하면 덮어쓰므로, 그날 이미 입력된 수량을 더한 값을 입력한다."""
+    return order['quantity'] + sum(o['quantity'] for o in pending if o['order_date'] == order['date']
+                                   and o['material'] == order['material'] and o['mode'] == order['mode'])
+
+
 def instruction_rows(result):
-    input_end = result['meta']['input_end']
+    input_end, first = result['meta']['input_end'], result['meta']['plan_start']
     status = lambda d: 'input' if d <= input_end else 'projection'
     rows = []
     for (p, d), s in sorted(result['schedules'].items(), key=lambda kv: (kv[0][1], kv[0][0])):
-        rows.append({'status': status(d), 'date': d, 'kind': 'production', 'target': p,
+        rows.append({'status': 'locked' if (p, d) in result['locked'] else status(d), 'date': d,
+                     'kind': 'production', 'target': p,
                      'quantity': len(s['sequence']) * result['rules']['items_per_job'], 'jobs': len(s['sequence']),
                      'sequence': ','.join(map(str, s['sequence'])), 'mode': 'CUSTOM', 'arrival': '',
                      'discount': '', 'input_timing': 'plan'})
     for o in result['supply']['orders']:
-        rows.append({'status': status(o['date']), 'date': o['date'], 'kind': 'order', 'target': o['material'],
-                     'quantity': o['quantity'], 'jobs': '', 'sequence': '', 'mode': o['mode'],
+        # 발주는 그날 하루분만 입력할 수 있다 — 첫 입력일 이후 발주는 그날 다시 실행해 확정
+        rows.append({'status': 'input' if o['date'] == first else 'projection', 'date': o['date'], 'kind': 'order',
+                     'target': o['material'], 'quantity': entry_quantity(o, result['state']['pending_orders']),
+                     'jobs': '', 'sequence': '', 'mode': o['mode'],
                      'arrival': o['arrival'], 'discount': '', 'input_timing': 'order_day'})
     for (p, d), rate in sorted(result['discounts'].items(), key=lambda kv: (kv[0][1], kv[0][0])):
         if rate > 0:
@@ -236,8 +245,7 @@ def _theory(result, registry):
     rules, policy, meta = result['rules'], result['policy'], result['meta']
     ss, supply, daily = result['safety'], result['supply'], result['daily']
     state, ipj = result['state'], rules['items_per_job']
-    days = [r['date'] for r in daily]
-    endgame, input_end = meta['endgame'], meta['input_end']
+    horizon_end, input_end = meta['horizon_end'], meta['input_end']
     blocks = []
 
     # 1. 수요예측
@@ -285,7 +293,7 @@ def _theory(result, registry):
     # 2. 안전재고
     cu, co, lead = rules['shortage_unit'], rules['fg_holding'], ss['lead_days']
     ratio = policy['safety_stock']['endgame_residual_ratio']
-    fg_rows = [_row([p, _n(ss['sigma'][p]), f'{_n(ss["fg"][p])}개', f'{_n(ss["fg_targets"][p][endgame])}개',
+    fg_rows = [_row([p, _n(ss['sigma'][p]), f'{_n(ss["fg"][p])}개', f'{_n(ss["fg_targets"][p][horizon_end])}개',
                      escape(f'ceil({ss["z_star"]:.4f} × {ss["sigma"][p]:,.0f} × √{lead} / {ipj:,}) × {ipj:,}')])
               for p in PRODUCTS]
     separate = ssm.material_safety_stock(ss['sigma'], 1.0, rules)      # ρ=1 = 제품별로 따로 쌓은 경우
@@ -314,7 +322,7 @@ def _theory(result, registry):
         f'완제품 SS* = ceil(Z*·σ·√L / {ipj:,}) × {ipj:,},  L = {lead}일',
         f'목표재고(d) = ceil(SS*·[{ratio} + (1−{ratio})·min(1, 남은일수/L)] / {ipj:,}) × {ipj:,}',
         f'자재 SS* = ceil(Z*·σ_m·√L_m),  M2: σ = √((2σ_P1)² + (2σ_P2)² + 2ρ·(2σ_P1)(2σ_P2)),  ρ = {ss["rho"]:.3f}',
-    ]) + _table(['제품', 'σ (백테스트 RMSE)', 'SS*', f'종료일 목표 (×{ratio})', '대입'], fg_rows) \
+    ]) + _table(['제품', 'σ (백테스트 RMSE)', 'SS*', f'{horizon_end} 목표', '대입'], fg_rows) \
         + _table(['자재', 'BOM 구성', '일반 리드타임', '따로 관리 시 (ρ=1)', '이번 SS*', '풀링 절감'], mat_rows)
     refs = [('safety_stock.py', n) for n in ('critical_ratio', 'z_star', 'forecast_sigma', 'residual_correlation',
                                              'fg_safety_stock', 'fg_targets', 'material_safety_stock',
@@ -379,16 +387,19 @@ def _theory(result, registry):
         '<ul>'
         '<li><strong>변수</strong>: 자재·방식·날짜별 정수 발주량 q와 발주 여부 z(0/1), 자재 재고, 생산 삭감량.</li>'
         '<li><strong>목적</strong>: 구매비 + 발주고정비 + 자재 유지비 + 생산 삭감 손실(판매가+품절비) 최소화.</li>'
-        '<li><strong>자재 SS* 하한</strong>: 가장 빠른 발주가 도착할 수 있는 날부터 적용(그 전은 물리적으로 불가).</li>'
+        '<li><strong>자재 SS* 하한</strong>: 일반 발주가 도착할 수 있는 날(일반 리드타임)부터 적용. 그 전에는 실제 소요만 '
+        '맞추며, 긴급 발주는 생산이 끊길 때만 선택됩니다(하한을 긴급 리드부터 걸면 긴급 발주가 강제됨).</li>'
+        '<li><strong>입력 완료 생산일</strong>: 이번 주에 이미 입력된 생산은 입력값으로 고정합니다. 자재가 모자라면 '
+        '게임처럼 날짜 순서대로 자재가 닿는 Job 수만 생산(부분 생산)되는 것으로 계산합니다.</li>'
         '<li><strong>구매비 시점</strong>: 게임 원장 대조 결과 입고일에 청구됩니다. 계획 구간 안에서는 금액이 같습니다.</li>'
         '<li><strong>생산 삭감</strong>은 자재가 물리적으로 도착할 수 없을 때만 선택됩니다(삭감 손실이 자재비보다 훨씬 큼).</li>'
         '<li>종료 시 남는 자재는 이미 구매비로 목적함수에 들어가 있어 별도 패널티를 두지 않습니다.</li>'
         '</ul>')
     formula = _formula([
-        'min  Σ 단가·q + 발주고정비·z + Σ 자재유지비·재고 + Σ (판매가+품절비)·1Job·삭감',
+        'min  Σ 단가·q + 발주고정비·z + Σ 자재유지비·재고 + Σ (판매가+품절비)·1Job·(1+T−t)·삭감   (앞날일수록 비싸게 = 게임처럼 날짜 순서로 자재 소진)',
         's.t. 재고(t) = 재고(t−1) + 기발주입고(t) + Σ_mode q(t−L_mode) − BOM·1Job·(Jobs(t) − 삭감(t))',
         '     재고(t) ≥ 자재 SS*(t),  q ≤ M·z,  q ∈ ℤ⁺,  z ∈ {0,1},  0 ≤ 삭감 ≤ Jobs',
-        f'이번 실행: 목적함수 {supply["objective"]:,.0f}원 · 신규 발주 {len(supply["orders"])}건 · 반복 {supply["rounds"]}회',
+        f'이번 실행: 신규 발주 {len(supply["orders"])}건 · 반복 {supply["rounds"]}회',
     ]) + _table(['발주일', '자재', '방식', '수량', '입고일', '구매비+발주비(원)'], order_rows)
     refs = [('ordering.py', 'optimize_orders'), ('ordering.py', 'plan_supply')]
     blocks.append(_detail('발주 · 자재 수지 MILP(HiGHS) 펼치기',
@@ -480,15 +491,14 @@ def render_html(result, rows):
     meta, rules, policy = result['meta'], result['rules'], result['policy']
     state, supply, ss = result['state'], result['supply'], result['safety']
     ipj = rules['items_per_job']
-    as_of, input_end, endgame = meta['as_of'], meta['input_end'], meta['endgame']
+    as_of, input_end, endgame, horizon_end = meta['as_of'], meta['input_end'], meta['endgame'], meta['horizon_end']
     today = as_of.date()
     daily = {r['date']: r for r in result['daily']}
     days = list(daily)
-    input_days = [d for d in days if d <= input_end]
-    later_days = [d for d in days if d > input_end]
     production_days = {p: set(v) for p, v in result['production_days'].items()}
     schedules, rates = result['schedules'], result['discounts']
     entered = {(r['product'], r['date']): r['jobs'] for r in state['planned_production']}
+    locked = result['locked']
     counter = [0]
 
     def sequence(value, copyable):
@@ -501,7 +511,12 @@ def render_html(result, rows):
 
     def production_cell(p, d, copyable):
         note = ''
-        if (p, d) in entered:
+        if (p, d) in locked:
+            ours = len(schedules[(p, d)]['sequence']) if (p, d) in schedules else 0
+            note = ('<p class="warning">이미 입력됨 · 수정 불가'
+                    + (f' · 입력 {locked[(p, d)]} Jobs 중 자재 부족으로 {ours} Jobs만 생산 예상'
+                       if ours != locked[(p, d)] else '') + '</p>')
+        elif (p, d) in entered:
             ours = len(schedules[(p, d)]['sequence']) if (p, d) in schedules else 0
             if entered[(p, d)] != ours:
                 note = f'<p class="warning">게임에 이미 입력된 계획 {entered[(p, d)]} Jobs → {ours} Jobs로 수정</p>'
@@ -517,10 +532,18 @@ def render_html(result, rows):
                 f'<small>Makespan {_n(s["makespan"])} · {c["hours"]}시간 · {escape(stages)}</small>'
                 + note + sequence(','.join(map(str, s['sequence'])), copyable))
 
-    def production_table(day_list, copyable):
+    def stage(d):
+        if any((p, d) in locked for p in PRODUCTS):
+            return '<small>이미 입력됨</small>'
+        if d <= input_end:
+            return '<span class="badge">지금 입력</span>'
+        return '<small>예정 · NEH 추정 · 그 주에 다시 실행</small>'
+
+    def production_table(day_list):
         return _table(['생산일', *PRODUCTS], [
-            f'<tr data-production-date="{d}"><th>{escape(_kdate(d))}</th>'
-            + ''.join(f'<td>{production_cell(p, d, copyable)}</td>' for p in PRODUCTS) + '</tr>' for d in day_list])
+            f'<tr data-production-date="{d}"><th>{escape(_kdate(d))}{stage(d)}</th>'
+            + ''.join(f'<td>{production_cell(p, d, d <= input_end)}</td>' for p in PRODUCTS) + '</tr>'
+            for d in day_list])
 
     # ── 수요예측 탭
     bt_rows = []
@@ -565,34 +588,36 @@ def render_html(result, rows):
             cells = []
             for m, mode in channels:
                 hit = [o for o in supply['orders'] if o['date'] == d and o['material'] == m and o['mode'] == mode]
-                cells.append('<td>' + (''.join(f'<strong class="value">{_n(o["quantity"])}</strong>'
-                                               f'<small>입고 {escape(_kdate(o["arrival"]))}</small>' for o in hit)
+                cells.append('<td>' + (''.join(
+                    f'<strong class="value">{_n(entry_quantity(o, state["pending_orders"]))}</strong>'
+                    + (f'<small>기존 입력 {_n(entry_quantity(o, state["pending_orders"]) - o["quantity"])} 포함 · 덮어쓰기</small>'
+                       if entry_quantity(o, state['pending_orders']) != o['quantity'] else '')
+                    + f'<small>입고 {escape(_kdate(o["arrival"]))}</small>' for o in hit)
                                        or '<span class="empty">신규 발주 없음</span>') + '</td>')
-            body.append(f'<tr data-order-date="{d}"><th>{escape(_kdate(d))}</th>{"".join(cells)}</tr>')
+            when = '<span class="badge">지금 입력</span>' if d == days[0] else '<small>예정 · 그날 다시 실행</small>'
+            body.append(f'<tr data-order-date="{d}"><th>{escape(_kdate(d))}{when}</th>{"".join(cells)}</tr>')
         return _table(['발주일 · 입력일', *heads], body)
 
     pending_rows = [_row([escape(_kdate(o['order_date'])), o['material'], MODE_KOR[o['mode']], _n(o['quantity']),
                           escape(_kdate(o['arrival']))]) for o in state['pending_orders']]
     ss_rows = [_row([k, f'{_n(ss["fg"][k])}개' if k in ss['fg'] else f'{_n(ss["material"][k])}개',
-                     _n(daily[input_end][f'{k}_close']), _n(daily[endgame][f'{k}_close'])])
+                     _n(daily[input_end][f'{k}_close']), _n(daily[horizon_end][f'{k}_close'])])
                for k in (*PRODUCTS, *MATERIALS)]
-    later_orders = sorted({o['date'] for o in supply['orders'] if o['date'] > input_end})
     order_html = (
         '<h3>현재 재고 · 개</h3>' + _pairs([(k, _n(state['inventory'][k])) for k in (*PRODUCTS, *MATERIALS)])
         + '<h3>안전재고와 예상 재고 · 개</h3>'
-        + _table(['품목', 'SS*', f'{input_end} 마감 예상', f'종료일 {endgame} 마감 예상'], ss_rows)
-        + '<h3>신규 발주</h3><p class="hint">각 날짜에 입력할 발주 수량입니다. 입고일은 수량 아래에 표시합니다. '
-        '기확정 발주는 다시 입력하지 마세요.</p>' + order_table(input_days)
-        + (_detail('입력 주간 이후 종료일까지의 발주 계획 (참고)', order_table(later_orders)) if later_orders else '')
+        + _table(['품목', 'SS*', f'{input_end} 마감 예상', f'{horizon_end} 마감 예상'], ss_rows)
+        + f'<h3>신규 발주</h3><p class="hint">발주는 그날 하루분만 입력할 수 있습니다. {escape(_kdate(days[0]))} 줄만 '
+        '지금 입력하고, 이후 날짜는 그날 다시 실행해 확정하세요. 입고일은 수량 아래에 표시합니다. '
+        '기확정 발주는 다시 입력하지 마세요.</p>' + order_table(days)
         + _detail('기확정 발주 · 재입력 금지', _table(['발주일', '자재', '방식', '수량', '입고 예정'], pending_rows),
                   'committed-orders'))
 
     # ── 생산 탭
     production_html = (
-        '<p class="hint">입력 주간은 NEH → IG 결과입니다. JobID 순서를 복사해 CUSTOM으로 입력하세요.</p>'
-        + production_table(input_days, True)
-        + (_detail('입력 주간 이후 종료일까지의 생산 계획 (NEH 추정 · 참고용)', production_table(later_days, False))
-           if later_days else ''))
+        f'<p class="hint">지금부터 종료일까지 전체 계획입니다. 입력 주간(~{escape(_kdate(input_end))})은 NEH → IG 결과이니 '
+        'JobID 순서를 복사해 CUSTOM으로 입력하세요. 그 뒤는 NEH 추정이며 매 실행마다 다시 계산됩니다.</p>'
+        + production_table(days))
 
     # ── 할인 탭
     mode = meta['discount_mode']
@@ -619,8 +644,7 @@ def render_html(result, rows):
 
     discount_html = (
         f'<p class="hint">할인 모드: <strong>{escape(MODE_LABELS[mode])}</strong> · 게임에는 다음 날 적용할 값을 전날 입력합니다 '
-        '(0~1, 0.05 = 5%).</p>' + discount_table(input_days)
-        + (_detail('입력 주간 이후 종료일까지의 할인 (참고)', discount_table(later_days)) if later_days else ''))
+        '(0~1, 0.05 = 5%).</p>' + discount_table(days))
 
     # ── 재고 흐름 탭 (엑셀형: 원장 실적 + 계획)
     total = result['summary']
@@ -664,7 +688,7 @@ def render_html(result, rows):
               '<span class="x-stock zero">재고 0</span><span class="x-arr">입고</span><span class="x-off">해당 없음</span></p>')
     flow_html = (
         f'<p class="hint">원장 실적({result["actuals"][0]["date"]} ~ {meta["snapshot_day"]})에 이번 계획({meta["plan_start"]} ~ '
-        f'{endgame})을 이어 붙였습니다. 실적 재고는 현재 재고에서 생산·판매를 거꾸로 되짚은 값입니다. '
+        f'{horizon_end})을 이어 붙였습니다. 실적 재고는 현재 재고에서 생산·판매를 거꾸로 되짚은 값입니다. '
         '계획 구간의 수요는 할인 반영 수요입니다. 안전재고 열은 그날 마감 재고가 지켜야 할 목표(SS*, 종료일 직전에는 축소값)이며, '
         '실적 구간은 당시 기록이 없어 —로 표시합니다.</p>' + legend
         + '<h3>완제품 생산 · 판매 · 재고</h3>' + _xtable(flow_groups, flow_heads, flow_body, 'flow')
@@ -672,23 +696,40 @@ def render_html(result, rows):
 
     # ── 손익 탭
     start_profit = meta['net_profit_to_date']
+    running = [start_profit + r['cumulative_profit'] for r in result['daily']]
+    turn = next((r['date'] for r, v, prev in zip(result['daily'], running, [start_profit, *running]) if prev < 0 <= v),
+                None)
+    turn_text = ('이미 흑자' if start_profit >= 0 else _kdate(turn) if turn
+                 else f'{_kdate(meta["horizon_end"])}까지 전환 없음')
     cards = [('현재 누적 순이익 (원장)', start_profit), ('계획 구간 예상 순이익', total['profit']),
-             ('종료 시 예상 누적 순이익', start_profit + total['profit'])]
+             (f'{_kdate(meta["horizon_end"])} 예상 누적 순이익', start_profit + total['profit'])]
     card_html = '<div class="kpis">' + ''.join(
         f'<div class="kpi"><span>{escape(k)}</span><b class="{"neg" if v < 0 else ""}">{_n(v)}원</b></div>'
-        for k, v in cards) + (f'<div class="kpi"><span>예상 결품</span><b>{_n(sum(total["lost_sales"].values()))}개</b>'
+        for k, v in cards) + (f'<div class="kpi"><span>누적 흑자 전환 예상</span><b>{escape(turn_text)}</b></div>'
+                              f'<div class="kpi"><span>예상 결품</span><b>{_n(sum(total["lost_sales"].values()))}개</b>'
                               '</div></div>')
-    pnl_groups = [('', 1), ('수익', 1), ('생산비', 2), ('조달비', 2), ('재고·품절', 3), ('손익', 2)]
-    pnl_heads = ['날짜', '매출', '셋업비', '인건비', '구매비', '발주비', '완제품 유지', '자재 유지', '품절비',
-                 '일 손익', '누적 (원장 포함)']
-    pnl_body = []
-    for i, r in enumerate(result['daily']):
-        cells = [_xd(r['date']), _xm(r['revenue'], 'sale'), _xm(r['setup'], 'cost'), _xm(r['labor'] + r['ext'], 'cost'),
-                 _xm(r['purchase'], 'cost'), _xm(r['ordering'], 'cost'), _xm(r['fg_holding'], 'cost'),
-                 _xm(r['material_holding'], 'cost'), _xm(r['stockout'], 'lost'), _xm(r['profit'], 'pl'),
-                 _xm(start_profit + r['cumulative_profit'], 'pl')]
-        pnl_body.append(_xrow(cells, pnl_groups, 'plan' + (' boundary' if i == 0 else '')))
-    pnl_body.append(_xrow([('d', '합계'), _xm(total['revenue'], 'sale'), _xm(total['setup'], 'cost'),
+    pnl_groups = [('', 2), ('수익', 1), ('생산비', 2), ('조달비', 2), ('재고·품절', 3), ('손익', 2)]
+    pnl_heads = ['날짜', '구분', '매출', '셋업비', '인건비', '구매비', '발주비', '완제품 유지', '자재 유지', '품절비',
+                 '일 손익', '누적 순이익']
+
+    def money_cells(r):
+        return [_xm(r['revenue'], 'sale'), _xm(r['setup'], 'cost'), _xm(r['labor'] + r['ext'], 'cost'),
+                _xm(r['purchase'], 'cost'), _xm(r['ordering'], 'cost'), _xm(r['fg_holding'], 'cost'),
+                _xm(r['material_holding'], 'cost'), _xm(r['stockout'], 'lost'), _xm(r['profit'], 'pl')]
+
+    pnl_body, cum = [], 0.0
+    for r in result['actual_pnl']:
+        cum += r['profit']
+        pnl_body.append(_xrow([_xd(r['date']), ('d', '<span class="tag actual">실적</span>'), *money_cells(r),
+                               _xm(cum, 'pl')], pnl_groups, 'actual'))
+    for i, (r, v) in enumerate(zip(result['daily'], running)):
+        d = r['date']
+        tag = '<span class="tag plan">입력</span>' if d <= input_end else '<span class="tag proj">계획</span>'
+        if d == turn:
+            tag += ' <span class="badge">흑자 전환</span>'
+        pnl_body.append(_xrow([_xd(d), ('d', tag), *money_cells(r), _xm(v, 'pl')], pnl_groups,
+                              'plan' + (' boundary' if i == 0 else '')))
+    pnl_body.append(_xrow([('d', '합계'), ('d', '계획'), _xm(total['revenue'], 'sale'), _xm(total['setup'], 'cost'),
                            _xm(total['labor'] + total['ext'], 'cost'), _xm(total['purchase'], 'cost'),
                            _xm(total['ordering'], 'cost'), _xm(total['fg_holding'], 'cost'),
                            _xm(total['material_holding'], 'cost'), _xm(total['stockout'], 'lost'),
@@ -698,8 +739,9 @@ def render_html(result, rows):
              ('완제품 유지비', total['fg_holding']), ('품절비', total['stockout']), ('제품 전환비', total['job_change'])]
     share_rows = [_row([k, _n(v), f'{v / total["expense"] * 100:.1f}%' if total['expense'] else '—'])
                   for k, v in sorted(costs, key=lambda kv: -kv[1])]
-    pnl_html = (card_html + f'<p class="hint">계획 구간 {meta["plan_start"]} ~ {endgame} · 단위: 원 · '
-                '누적은 원장의 현재 누적 순이익에서 이어서 더한 값입니다.</p>'
+    pnl_html = (card_html + f'<p class="hint">원장 실적({result["actual_pnl"][0]["date"]} ~ {meta["snapshot_day"]})에 '
+                f'이번 계획({meta["plan_start"]} ~ {horizon_end})을 이어 붙였습니다 · 단위: 원 · '
+                '누적이 처음 0 이상이 되는 날을 흑자 전환으로 표시합니다.</p>'
                 + _xtable(pnl_groups, pnl_heads, pnl_body, 'pnl')
                 + '<h3>비용 구성</h3>' + _table(['비용 항목', '금액(원)', '총비용 대비'], share_rows))
 
@@ -741,7 +783,8 @@ def render_html(result, rows):
         '<p class="hint">이 실행에서 읽어들인 값입니다.</p><h3>실행 설정</h3>' + _pairs([
             ('실행 ID', meta['run_id']), ('계산 기준시각', _kdate(as_of)), ('게임 sys_today', _kdate(meta['sys_today'])),
             ('원장 마지막 실적일', _kdate(meta['snapshot_day'])), ('계획 시작일', _kdate(meta['plan_start'])),
-            ('입력 주간 마지막 날', _kdate(input_end)), ('게임 종료일', _kdate(endgame)),
+            ('입력 주간 마지막 날', _kdate(input_end)), ('계산 구간 마지막 날', _kdate(horizon_end)),
+            ('게임 종료일', _kdate(endgame)),
             ('거래일 달력', meta['calendar']['source']), ('STATUS SHA-256', meta['status_sha256']),
             ('처리시간표 SHA-256', meta['tables_sha256'])])
         + '<h3>원본 재고 · 개</h3>' + _pairs([(k, _n(state['inventory'][k])) for k in (*PRODUCTS, *MATERIALS)])
