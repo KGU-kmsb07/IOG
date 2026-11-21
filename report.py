@@ -594,12 +594,12 @@ def render_html(result, rows):
     def production_cell(p, d, copyable, sched=None):
         schedules_ = schedules if sched is None else sched
         note = ''
-        if (p, d) in locked:
-            ours = len(schedules_[(p, d)]['sequence']) if (p, d) in schedules_ else 0
-            note = ('<p class="warning">이미 입력됨 · 수정 불가'
-                    + (f' · 입력 {locked[(p, d)]} Jobs 중 자재 부족으로 {ours} Jobs만 생산 예상'
-                       if ours != locked[(p, d)] else '') + '</p>')
-        elif (p, d) in entered:
+        if (p, d) in locked:   # 이미 입력돼 고칠 수 없는 날 — 생산될 수량과 Jobs만 (자재 부족 사유는 주의 목록)
+            # 배수와 무관하게 같은 생산이라 실행 계획 값을 쓴다 (배수별 순서는 입력 주간만 계산돼 있음)
+            ours = len(schedules[(p, d)]['sequence']) if (p, d) in schedules else 0
+            return (f'<div class="production-amount"><strong class="value">{_n(ours * ipj)}</strong><span>개</span>'
+                    f'<span class="badge">{ours} Jobs</span></div>')
+        if (p, d) in entered:
             ours = len(schedules_[(p, d)]['sequence']) if (p, d) in schedules_ else 0
             if entered[(p, d)] != ours:
                 note = f'<p class="warning">게임에 이미 입력된 계획 {entered[(p, d)]} Jobs → {ours} Jobs로 수정</p>'
@@ -615,12 +615,9 @@ def render_html(result, rows):
                 f'<small>Makespan {_n(s["makespan"])} · {c["hours"]}시간 · {escape(stages)}</small>'
                 + note + sequence(','.join(map(str, s['sequence'])), copyable))
 
-    def stage(d):
-        return '<small>이미 입력됨</small>' if any((p, d) in locked for p in PRODUCTS) else ''
-
     def production_table(day_list, sched=None):
         return _table(['생산일', *PRODUCTS], [
-            f'<tr data-production-date="{d}"><th>{escape(_kdate(d))}{stage(d)}</th>'
+            f'<tr data-production-date="{d}"><th>{escape(_kdate(d))}</th>'
             + ''.join(f'<td>{production_cell(p, d, d <= input_end, sched)}</td>' for p in PRODUCTS) + '</tr>'
             for d in day_list])
 
@@ -899,7 +896,7 @@ def render_html(result, rows):
     selections.append(_row(['생산 안전재고 배수', '실행 계획 ×1 · 배수별 계획은 생산 탭 슬라이더에서 비교']))
     selections.append(_row(['할인 모드', escape(MODE_LABELS[mode])]))
     strategy_html = (
-        '<h3>사용자가 선택한 항목</h3><p class="hint">5.1.4에서 사용자가 고르는 것은 학습기간·수요모델·할인 모드뿐이고(생산 안전재고 배수는 생산 탭 슬라이더로 비교), '
+        '<h3>사용자가 선택한 항목</h3><p class="hint">5.1.5에서 사용자가 고르는 것은 학습기간·수요모델·할인 모드뿐이고(생산 안전재고 배수는 생산 탭 슬라이더로 비교), '
         '나머지는 계산 결과입니다.</p>' + _table(['항목', '선택'], selections)
         + '<h3>주의</h3>' + ('<ul>' + ''.join(f'<li>{escape(w)}</li>' for w in result['warnings']) + '</ul>'
                             if result['warnings'] else '<p class="empty">없음</p>'))
@@ -963,7 +960,7 @@ def render_html(result, rows):
     if result['warnings']:
         warning = '<div class="warning"><strong>확인 필요</strong><ul>' + ''.join(
             f'<li>{escape(w)}</li>' for w in result['warnings']) + '</ul></div>'
-    header = (f'<header><span class="eyebrow">IOG 5.1.4</span><h1>입력값 + 참고자료</h1>'
+    header = (f'<header><span class="eyebrow">IOG 5.1.5</span><h1>입력값 + 참고자료</h1>'
               f'<p class="period">{escape(_kdate(today))} ~ {escape(_kdate(input_end))}'
               f'<span>(게임 종료: {escape(_kdate(endgame))})</span></p>'
               f'<p class="muted">{escape(meta["round_id"])} · {escape(meta["team"])} · 계산 기준시각 {escape(_kdate(as_of))}'
@@ -973,9 +970,9 @@ def render_html(result, rows):
               + warning + '</header>')
     return ('<!doctype html><html lang="ko"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f'<title>IOG 5.1.4 게임 입력 · {today}</title>' + KATEX + PLOTLY + f'<style>{CSS}</style></head><body><main>'
+            f'<title>IOG 5.1.5 게임 입력 · {today}</title>' + KATEX + PLOTLY + f'<style>{CSS}</style></head><body><main>'
             + header + '<nav role="tablist" aria-label="게임 입력 보고서">' + ''.join(nav) + '</nav>' + body
-            + '<footer><p>made by kgu-kmsb07 (IOG 5.1.4)</p></footer></main>'
+            + '<footer><p>made by kgu-kmsb07 (IOG 5.1.5)</p></footer></main>'
             f'<div id="copy-status" role="status" aria-live="polite"></div><script>{SCRIPT}</script></body></html>')
 
 
