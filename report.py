@@ -1,6 +1,6 @@
 """산출물 — outputs/<run_id>/ 에 지침 CSV·검증 CSV·result.json·manual_instructions.html을 원자적으로 기록.
 
-HTML은 4.x 보고서의 탭 UI·JobID 복사 방식을 그대로 쓰고, 내용(이론-코드 포함)은 5.0 계산 결과와
+HTML은 4.x 보고서의 탭 UI·JobID 복사 방식을 그대로 쓰고, 내용(이론-코드 포함)은 5.x 계산 결과와
 실제 함수 소스에 연결한다. 보고서에 필요한 값이 없으면 빈칸으로 넘기지 않고 오류로 중단한다.
 """
 import ast
@@ -188,14 +188,25 @@ def _chart(dates, series, *, title, unit='개', boundary=None, height=320):
             '<p class="empty">그래프를 그리려면 인터넷 연결이 필요합니다 (plotly).</p></div></figure>')
 
 
-def _stock_chart(rows, title, boundary=None):
-    """교수님 대시보드 형식: 남은 재고는 위로, 결품은 아래로(빗금)."""
-    series = []
-    for i, p in enumerate(PRODUCTS):
-        series += [{'label': f'{p} 남은 재고', 'color': SERIES_COLOR[p], 'slot': i, 'values': [r[f'{p}_close'] for r in rows]},
-                   {'label': f'{p} 결품 (아래)', 'color': SERIES_COLOR[p], 'style': 'hatch', 'slot': i,
-                    'values': [-r[f'{p}_lost'] for r in rows]}]
-    return _chart([r['date'] for r in rows], series, title=title, boundary=boundary)
+def _pair(charts):
+    """제품별 그래프를 좌우(P1 | P2)로. 좁은 화면에서는 위아래."""
+    return f'<div class="chart-pair">{"".join(charts)}</div>'
+
+
+def _stock_chart(rows, title, boundary=None, combined=False):
+    """교수님 대시보드 형식: 남은 재고는 위로, 결품은 아래로(빗금). 기본은 P1 | P2 좌우, combined면 한 장에 같이."""
+    dates = [r['date'] for r in rows]
+    if combined:
+        series = []
+        for i, p in enumerate(PRODUCTS):
+            series += [{'label': f'{p} 남은 재고', 'color': SERIES_COLOR[p], 'slot': i, 'values': [r[f'{p}_close'] for r in rows]},
+                       {'label': f'{p} 결품 (아래)', 'color': SERIES_COLOR[p], 'style': 'hatch', 'slot': i,
+                        'values': [-r[f'{p}_lost'] for r in rows]}]
+        return _chart(dates, series, title=title, boundary=boundary)
+    return _pair(_chart(dates, [{'label': '남은 재고', 'color': SERIES_COLOR[p], 'values': [r[f'{p}_close'] for r in rows]},
+                                {'label': '결품 (아래)', 'color': SERIES_COLOR[p], 'style': 'hatch',
+                                 'values': [-r[f'{p}_lost'] for r in rows]}],
+                        title=f'{p} · {title}', boundary=boundary) for p in PRODUCTS)
 
 
 def _card(reason, concept, formula, code):
@@ -325,8 +336,8 @@ def _theory(result, registry):
         + ', '.join(f'{escape(k)} {v}개월' for k, v in months.items()) + '.</li>'
         '<li><strong>Technical Trend vs RSI</strong>: Trend는 SMA5/SMA20 비율로 추세를 연장(추세장), '
         'RSI는 14일 상대강도가 50에서 벗어난 만큼 반대로 되돌림(박스권). 둘 다 감쇠(0.9ᵏ)로 무한 외삽을 막습니다.</li>'
-        '<li><strong>WMA3 Fixed vs Recursive</strong>: Fixed는 최근 3일 가중평균을 끝까지 평평하게 투영, '
-        'Recursive는 예측값을 다음 날 입력으로 굴려 곡선을 이어갑니다.</li>'
+        '<li><strong>WMA3</strong>: 최근 3일 가중평균(3:2:1)을 다음 날 값으로 쓰고, 그 예측값을 다시 입력으로 굴려 '
+        '이어갑니다(Recursive).</li>'
         '<li><strong>LightGBM · Chronos2 · TimesFM</strong>: 지연값 기반 부스팅 트리와 사전학습 시계열 파운데이션 모형. '
         '모델 ID의 <code>+fx</code> 같은 접미사는 외생변수 그룹(환율·나스닥·반도체·펀딩비·거래량·VIX·달력)으로, '
         '과거 구간은 각 시점에 공개돼 있던 값, 미래 구간은 기준시각 값을 그대로 유지합니다(미래 실현값 미사용).</li>'
@@ -371,6 +382,8 @@ def _theory(result, registry):
         '<li><strong>Job 단위 올림</strong>: 생산이 1 Job 단위라 SS*도 1 Job 배수로 올립니다.</li>'
         f'<li><strong>종료일 축소</strong>: 잔존가치가 0이므로 종료일까지 남은 날이 L보다 짧아지면 목표재고를 선형으로 줄여 '
         f'종료일에는 SS*×{ratio}만 남깁니다(변동 수요 대비분).</li>'
+        '<li><strong>생산 배수</strong>: 생산 탭 슬라이더에서 SS*×배수(×1~×3)로 미리 계산한 생산 계획을 비교합니다. '
+        '배수는 생산에만 걸리고, 실행 계획·발주는 ×1입니다.</li>'
         '<li><strong>자재 SS*</strong>: 자재별 일반 리드타임 동안의 수요 오차(BOM 배수). M2는 P1·P2 예측오차의 '
         '같은 날 상관계수 ρ로 풀링합니다. 자재 목표재고는 종료일 전 일반 리드타임 안쪽에서 0까지 줄입니다.</li>'
         '</ul>')
@@ -463,7 +476,8 @@ def _theory(result, registry):
         'DP:  F(j) = min_t [ F(t) + 발주비(t, t..j−1일 소요) + 유지비 ],   F(0) = 0   (t = 마지막 입고일)',
         f'이번 실행: 신규 발주 {len(supply["orders"])}건 · 반복 {supply["rounds"]}회',
     ]) + _table(['발주일', '자재', '방식', '수량', '입고일', '구매비+발주비(원)'], order_rows)
-    refs = [('ordering.py', 'optimize_orders'), ('ordering.py', 'plan_supply')]
+    refs = [('ordering.py', '_lot_sizing'), ('ordering.py', '_shortage_cuts'), ('ordering.py', 'optimize_orders'),
+            ('ordering.py', 'plan_supply')]
     blocks.append(_detail('발주 · 동적계획법(Wagner–Whitin) 펼치기',
                           _card(reason, concept, formula, _code_links(refs, registry)), 'theory-ordering'))
 
@@ -541,7 +555,8 @@ def _theory(result, registry):
               '한 건이라도 다르면 실행을 멈춥니다.</p>')
     concept = ('<ul><li>생산량·셋업비·인건비·잔업비·구매비·발주비·재고유지비·품절비를 날짜별로 재계산.</li>'
                '<li>자재가 모자라면 게임은 가능한 만큼만 생산하고, 생산량 0이면 비용도 0입니다(원장 확인).</li>'
-               '<li>계획 시뮬레이터는 같은 규칙을 쓰며, 자재 부족이나 MAX_STOCK 초과가 생기면 계획 오류로 멈춥니다.</li></ul>')
+               '<li>계획 시뮬레이터도 같은 규칙을 씁니다. 자재가 모자라면 게임처럼 자재가 닿는 Job만 생산하고(M2 공용 부족은 '
+               '두 제품에 똑같이 분할), MAX_STOCK을 넘으면 계획 오류로 멈춥니다.</li></ul>')
     formula = f'<p><strong>원장 대조 {sum(c["matched"] for c in checks)}/{len(checks)}건 일치</strong> (상세는 원본 입력값 탭).</p>'
     refs = [('simulate.py', 'simulate'), ('simulate.py', 'reconcile_ledger')]
     blocks.append(_detail('검증 · 게임 원장 재계산 대조 펼치기',
@@ -644,13 +659,14 @@ def render_html(result, rows):
                             'values': [pred.get(d) or None for d in ds]}],
                       title=f'{p} 수요 · 실제 → 예측', boundary=next((d for d in ds if d >= plan_start), None))
 
-    forecast_html = (''.join(demand_chart(p) for p in PRODUCTS) +
+    forecast_html = (_pair(demand_chart(p) for p in PRODUCTS) +
         '<p class="hint">선택 모델 · ' + ' / '.join(f'{p}: {escape(result["forecast"][p]["model"])}' for p in PRODUCTS)
         + f' · 백테스트 기준점 토요일 23:59 {len(origins)}주 ({origins[0]} ~ {origins[-1]})</p>'
         + '<h3>수요예측 · 예상 수량</h3>'
         + _table(['날짜', 'P1 예측 수요(개)', 'P2 예측 수요(개)'], fc_rows)
-        + '<h3>후보 모델 백테스트</h3><p class="hint">MAE가 가장 작은 모델을 추천합니다. 실패한 모델은 선택지에서 빠집니다.</p>'
-        + _table(['제품', '모델', '학습기간', 'MAE', 'RMSE', 'MAPE', 'Bias'], bt_rows))
+        + _detail('후보 모델 백테스트 · MAE 최소 모델 추천',
+                  '<p class="hint">MAE가 가장 작은 모델을 추천합니다. 실패한 모델은 선택지에서 빠집니다.</p>'
+                  + _table(['제품', '모델', '학습기간', 'MAE', 'RMSE', 'MAPE', 'Bias'], bt_rows), 'candidate-backtest'))
 
     # ── 재고·발주 탭
     channels = [(m, mode) for m in MATERIALS for mode in rules['lead'][m]]
@@ -695,7 +711,7 @@ def render_html(result, rows):
         week = [d for d in days if d <= input_end]
         later = [d for d in days if d > input_end]
         if len(opts) <= 1:
-            return (_stock_chart(result['daily'], '완제품 남은 재고 · 결품 (계획)')
+            return (_stock_chart(result['daily'], '완제품 남은 재고 · 결품 (계획)', combined=True)
                     + f'<p class="hint">입력 주간(~{escape(_kdate(input_end))})은 NEH → IG 결과이니 JobID 순서를 복사해 '
                     'CUSTOM으로 입력하세요. 그 뒤는 NEH 추정입니다.</p>' + production_table(days))
         base = opts[0]['summary']['profit']
@@ -713,7 +729,8 @@ def render_html(result, rows):
                                                        f'{escape(v)}</b></div>' for t, v, bad in kpis) + '</div>'
                          + ('<p class="soft-note">×1이 아니면 종료일에 잉여 재고가 많이 남을 수 있습니다.</p>'
                             if o['multiplier'] != 1.0 else '')
-                         + _stock_chart(o['daily'], f'×{o["multiplier"]:g} · 완제품 남은 재고 · 결품 (생산 순서는 NEH 추정)')
+                         + _stock_chart(o['daily'], f'×{o["multiplier"]:g} · 완제품 남은 재고 · 결품 (생산 순서는 NEH 추정)',
+                                      combined=True)
                          + f'<h4>입력 주간 생산 · ×{o["multiplier"]:g} (NEH → IG, JobID 복사해 CUSTOM 입력)</h4>'
                          + production_table(week, o['week_schedules']) + '</div>')
         labels = ','.join(f'×{o["multiplier"]:g}' for o in opts)
@@ -723,7 +740,8 @@ def render_html(result, rows):
                 f'<div class="mult-bar"><input type="range" id="ss-mult" min="0" max="{len(opts) - 1}" step="1" value="0" '
                 f'data-labels="{escape(labels, quote=True)}" aria-label="생산 안전재고 배수">'
                 f'<output id="ss-mult-value">×1</output></div>' + ''.join(panes)
-                + (f'<h3>입력 주간 이후 (×1 · NEH 추정 · 매 실행 다시 계산)</h3>' + production_table(later) if later else ''))
+                + (_detail('입력 주간 이후 (×1 · NEH 추정 · 매 실행 다시 계산)', production_table(later), 'later-production')
+                   if later else ''))
 
     production_html = multiplier_html()
 
@@ -751,9 +769,9 @@ def render_html(result, rows):
         return _table(['게임 입력일', '할인 적용일', 'P1 입력값', 'P2 입력값'], body)
 
     discount_days = sorted({d for _, d in rates})
-    discount_chart = _chart(discount_days, [{'label': f'{p} 할인율', 'color': SERIES_COLOR[p], 'slot': i, 'values':
-                                             [rates.get((p, d), 0) * 100 for d in discount_days]} for i, p in enumerate(PRODUCTS)],
-                            title='날짜별 할인율 (%)', unit='%') if rates else ''
+    discount_chart = _pair(_chart(discount_days, [{'label': '할인율', 'color': SERIES_COLOR[p], 'values':
+                                                    [rates.get((p, d), 0) * 100 for d in discount_days]}],
+                                  title=f'{p} · 날짜별 할인율 (%)', unit='%') for p in PRODUCTS) if rates else ''
     discount_html = (discount_chart +
         f'<p class="hint">할인 모드: <strong>{escape(MODE_LABELS[mode])}</strong> · 게임에는 다음 날 적용할 값을 전날 입력합니다 '
         '(0~1, 0.05 = 5%).</p>' + discount_table(days))
@@ -878,7 +896,7 @@ def render_html(result, rows):
     selections.append(_row(['생산 안전재고 배수', '실행 계획 ×1 · 배수별 계획은 생산 탭 슬라이더에서 비교']))
     selections.append(_row(['할인 모드', escape(MODE_LABELS[mode])]))
     strategy_html = (
-        '<h3>사용자가 선택한 항목</h3><p class="hint">5.1.1에서 사용자가 고르는 것은 학습기간·수요모델·할인 모드뿐이고(생산 안전재고 배수는 생산 탭 슬라이더로 비교), '
+        '<h3>사용자가 선택한 항목</h3><p class="hint">5.1.2에서 사용자가 고르는 것은 학습기간·수요모델·할인 모드뿐이고(생산 안전재고 배수는 생산 탭 슬라이더로 비교), '
         '나머지는 계산 결과입니다.</p>' + _table(['항목', '선택'], selections)
         + '<h3>주의</h3>' + ('<ul>' + ''.join(f'<li>{escape(w)}</li>' for w in result['warnings']) + '</ul>'
                             if result['warnings'] else '<p class="empty">없음</p>'))
@@ -942,7 +960,7 @@ def render_html(result, rows):
     if result['warnings']:
         warning = '<div class="warning"><strong>확인 필요</strong><ul>' + ''.join(
             f'<li>{escape(w)}</li>' for w in result['warnings']) + '</ul></div>'
-    header = (f'<header><span class="eyebrow">IOG 5.1.1</span><h1>입력값 + 참고자료</h1>'
+    header = (f'<header><span class="eyebrow">IOG 5.1.2</span><h1>입력값 + 참고자료</h1>'
               f'<p class="period">{escape(_kdate(today))} ~ {escape(_kdate(input_end))}'
               f'<span>(게임 종료: {escape(_kdate(endgame))})</span></p>'
               f'<p class="muted">{escape(meta["round_id"])} · {escape(meta["team"])} · 계산 기준시각 {escape(_kdate(as_of))}'
@@ -952,9 +970,9 @@ def render_html(result, rows):
               + warning + '</header>')
     return ('<!doctype html><html lang="ko"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f'<title>IOG 5.1.1 게임 입력 · {today}</title>' + KATEX + PLOTLY + f'<style>{CSS}</style></head><body><main>'
+            f'<title>IOG 5.1.2 게임 입력 · {today}</title>' + KATEX + PLOTLY + f'<style>{CSS}</style></head><body><main>'
             + header + '<nav role="tablist" aria-label="게임 입력 보고서">' + ''.join(nav) + '</nav>' + body
-            + '<footer><p>made by kgu-kmsb07 (IOG 5.1.1)</p></footer></main>'
+            + '<footer><p>made by kgu-kmsb07 (IOG 5.1.2)</p></footer></main>'
             f'<div id="copy-status" role="status" aria-live="polite"></div><script>{SCRIPT}</script></body></html>')
 
 
@@ -966,6 +984,6 @@ KATEX = ('<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8
          'onload="renderMathInElement(document.body,{delimiters:[{left:\'$$\',right:\'$$\',display:true},'
          '{left:\'$\',right:\'$\',display:false}]});"></script>')
 
-CSS = '''*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#203143;font:15px/1.65 system-ui,sans-serif}main{max-width:1220px;width:100%;margin:0 auto;padding:24px 20px 24px}header{margin-bottom:20px}.eyebrow{font-size:13px;letter-spacing:.12em;color:#08766c;font-weight:700}h1{margin:3px 0 5px;font-size:30px;letter-spacing:-1px}.period{font-size:18px;font-weight:650;margin:0}.period span{font-size:13px;color:#667686;margin-left:18px;font-weight:400}.muted,.hint,small{color:#667686;font-size:13px}.muted{margin:6px 0}.warning{padding:12px 16px;background:#fff1d9;border-left:4px solid #d5a040;border-radius:5px;font-size:13px}.warning ul{margin:4px 0 0;padding-left:18px}nav{display:flex;gap:5px;border-bottom:1px solid #d5dde6;margin:20px 0 0;overflow-x:auto;position:sticky;top:0;z-index:10;background:#f3f5f8}.tab-divider{width:1px;height:20px;background:#cbd5e1;margin:auto 6px;align-self:center;flex-shrink:0}nav button{appearance:none;white-space:nowrap;background:transparent;border:0;border-bottom:3px solid transparent;padding:12px 20px;color:#627487;font:inherit;cursor:pointer}nav button[aria-selected="true"]{border-color:#08766c;color:#08766c;font-weight:700}.tab-panel{background:white;border:1px solid #dce3e9;border-top:0;border-radius:0 0 10px 10px;padding:22px;scroll-margin-top:58px}.tab-panel[hidden]{display:none}.tab-panel>*:last-child{margin-bottom:0}h2{margin:0 0 5px;font-size:20px}h3{font-size:16px;margin:24px 0 10px}h4{font-size:13px;margin:15px 0 5px}.hint{margin:0 0 20px;max-width:960px}.scroll{position:relative;overflow:auto;border:1px solid #e0e6ed;border-radius:7px;max-height:700px;margin-bottom:12px}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;vertical-align:top;padding:13px 16px;border-bottom:1px solid #e5eaf0}thead th{background:#edf2f6;color:#53677b;font-size:12px;position:sticky;top:0;z-index:1;white-space:nowrap}tbody tr:last-child>th,tbody tr:last-child>td{border-bottom:0}tbody tr:nth-child(even){background:#fafbfd}tbody>tr>th{white-space:nowrap;font-size:13px;font-weight:600}tbody tr:hover{background:#f2f8f7}.value,.rate{font-variant-numeric:tabular-nums;color:#1e3446;font-size:17px;font-weight:650}.production-amount{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.production-amount>span{font-size:12px}.badge{display:inline-block;font-size:11px;background:#edf1f5;color:#53677b;padding:3px 8px;border-radius:4px;white-space:nowrap}.badge.warn{background:#ffe3e3;color:#b02a37}small{display:block}.empty{color:#8b96a2;font-size:12px;margin:0}.missing{font-size:12px;color:#a66318}.applied{opacity:.7}details{margin:14px 0;border:1px solid #dde5ec;border-radius:6px;background:white}summary{cursor:pointer;font-size:13px;font-weight:600;padding:10px 13px;color:#203143}summary:hover{background:#f7fafc}.detail-body{padding:4px 13px 14px}td details{margin:8px 0 0;border-style:dashed;background:#fbfcfd}td summary{padding:6px 10px;font-size:12px}textarea{display:block;width:100%;min-width:240px;border:1px solid #c7d3dd;border-radius:5px;background:#f5f8fa;padding:10px;resize:vertical;font:13px/1.6 ui-monospace,monospace;word-break:break-all}.copy{margin-top:8px;background:#08766c;color:white;border:0;border-radius:5px;padding:8px 14px;cursor:pointer;font-size:12px}#production-schedule table{min-width:680px}#production-schedule td{width:39%}#order-schedule table{min-width:790px}#discount-schedule table{min-width:780px}#discount-schedule .scroll{max-height:none}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,monospace;margin:0;max-height:450px;overflow:auto}.formula-box{background:#f0f7f6;border-left:4px solid #08766c;padding:10px 14px;margin:8px 0 14px;border-radius:4px;color:#143d38;font-weight:600}.theory-card{background:#ffffff;border:1px solid #dce4eb;border-radius:8px;padding:18px 20px;margin-bottom:18px;box-shadow:0 1px 3px rgba(0,0,0,0.04)}.theory-section{margin-bottom:16px}.theory-section:last-child{margin-bottom:0}.theory-tag{display:inline-block;font-size:12px;font-weight:700;padding:3px 10px;border-radius:4px;margin-bottom:8px}.tag-reason{background:#e8f4f8;color:#0b6678;border-left:3px solid #0b6678}.tag-concept{background:#f0f8ed;color:#2e7d32;border-left:3px solid #2e7d32}.tag-math{background:#fdf6e7;color:#b26a00;border-left:3px solid #b26a00}.tag-code{background:#f3f0f9;color:#5e35b1;border-left:3px solid #5e35b1}.theory-content{font-size:13.5px;line-height:1.65;color:#2c3e50}.theory-content p{margin:4px 0 8px}.theory-content ul{margin:4px 0 8px;padding-left:20px}.theory-content li{margin-bottom:4px}.source-link{display:block;color:#08766c;font:12px/1.8 ui-monospace,monospace;overflow-wrap:anywhere;text-decoration:none}.source-link:hover code{text-decoration:underline}.source-code{background:#f5f8fa;border:1px solid #e0e6ed;padding:12px 14px;max-height:550px;white-space:pre;overflow:auto;font-size:12px}code{overflow-wrap:anywhere}footer{margin-top:20px;padding-top:12px;border-top:1px solid #d5dde6;color:#84909d;font-size:12px;text-align:center}footer p{margin:4px 0}#copy-status{position:fixed;right:20px;bottom:18px;background:#203143;color:white;padding:9px 15px;border-radius:6px;font-size:13px}#copy-status:empty{display:none}.legend{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}.legend span{padding:3px 10px;border-radius:3px;font-size:12px;border:1px solid #e3e8ee}.xl-wrap{max-height:760px}.xl{font-size:13px;border-collapse:separate;border-spacing:0}.xl.flow{min-width:1500px}.xl.mat{min-width:1200px}.xl.pnl{min-width:1150px}.xl th,.xl td{padding:5px 10px;border-bottom:1px solid #e6eaef;border-right:1px solid #eef1f4;text-align:right;white-space:nowrap;vertical-align:middle}.xl thead th{background:#1f2b3d;color:#fff;text-align:center;font-size:12px;border-right:1px solid #33435a}.xl thead tr.g th{top:0;height:32px;font-size:13px;font-weight:700}.xl thead tr.h th{top:32px;background:#2c3c53;color:#dfe7f1}.xl tbody tr:nth-child(even){background:transparent}.xl tbody tr:hover td{filter:brightness(.96)}.xl td.d{text-align:left;font-weight:600;color:#203143;background:#fff;position:sticky;left:0;z-index:1}.xl .sep{border-left:3px solid #b9c4d1}.xl thead .sep{border-left:3px solid #55667f}.x-prod{color:#c00000;font-style:italic}.x-sale{color:#1f6fd1;font-style:italic}.x-dem{color:#203143}.x-lost{background:#ffd7da;color:#c00000;font-style:italic;font-weight:600}.off{background:#dfe2e6}.x-stock{background:#d5e8c8;font-weight:700;color:#1d2b1a}.x-stock.low{background:#fff2cc}.x-stock.zero{background:#ffe08a}.x-arr{color:#2e7d32;font-style:italic;font-weight:600}.x-ss{background:#e3ecf8;color:#1d3a66;font-weight:600}.x-ss.none{background:#eef1f4;color:#9aa5b1;font-weight:400;text-align:center}.x-cost{color:#53677b}.x-pl{font-weight:700;color:#1e3446}.x-pl.neg{color:#c00000}.xl tr.actual td{opacity:.92}.xl tr.boundary td{border-top:3px solid #08766c}.xl tr.total td{border-top:2px solid #1f2b3d;font-weight:700;background:#f2f5f8}.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:3px;font-weight:600}.tag.actual{background:#e9edf2;color:#53677b}.tag.plan{background:#08766c;color:#fff}.tag.proj{background:#d9efec;color:#08766c}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin:0 0 18px}.kpi{border:1px solid #dce3e9;border-radius:8px;padding:12px 14px;background:#fafbfd}.kpi span{display:block;font-size:12px;color:#667686}.kpi b{font-size:20px;font-variant-numeric:tabular-nums}.kpi b.neg{color:#c00000}.chart{margin:0 0 18px;border:1px solid #e0e6ed;border-radius:7px;padding:12px 14px 6px}.chart figcaption{font-size:13px;font-weight:650}.plot{min-height:120px}.soft-note{color:#9aa5b1;font-size:12px;margin:-6px 0 12px}.mult-bar{display:flex;align-items:center;gap:14px;margin:0 0 14px}.mult-bar input{flex:1;max-width:520px;accent-color:#08766c}.mult-bar output{font-size:18px;font-weight:700;color:#08766c;min-width:150px}.mult-pane{animation:mult-in .25s ease}@keyframes mult-in{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.mult-pane{animation:none}}@media(max-width:680px){main{padding:16px 10px}h1{font-size:26px}.period{font-size:15px}.period span{display:block;margin:0}nav button{padding:10px 13px;font-size:13px}.tab-panel{padding:16px 10px}th,td{padding:11px 12px}}@media print{nav,button,#copy-status{display:none!important}.tab-panel[hidden]{display:block}.tab-panel{border:0;padding:12px 0}.scroll,pre{max-height:none;overflow:visible}thead th{position:static}}'''
+CSS = '''*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#203143;font:15px/1.65 system-ui,sans-serif}main{max-width:1220px;width:100%;margin:0 auto;padding:24px 20px 24px}header{margin-bottom:20px}.eyebrow{font-size:13px;letter-spacing:.12em;color:#08766c;font-weight:700}h1{margin:3px 0 5px;font-size:30px;letter-spacing:-1px}.period{font-size:18px;font-weight:650;margin:0}.period span{font-size:13px;color:#667686;margin-left:18px;font-weight:400}.muted,.hint,small{color:#667686;font-size:13px}.muted{margin:6px 0}.warning{padding:12px 16px;background:#fff1d9;border-left:4px solid #d5a040;border-radius:5px;font-size:13px}.warning ul{margin:4px 0 0;padding-left:18px}nav{display:flex;gap:5px;border-bottom:1px solid #d5dde6;margin:20px 0 0;overflow-x:auto;position:sticky;top:0;z-index:10;background:#f3f5f8}.tab-divider{width:1px;height:20px;background:#cbd5e1;margin:auto 6px;align-self:center;flex-shrink:0}nav button{appearance:none;white-space:nowrap;background:transparent;border:0;border-bottom:3px solid transparent;padding:12px 20px;color:#627487;font:inherit;cursor:pointer}nav button[aria-selected="true"]{border-color:#08766c;color:#08766c;font-weight:700}.tab-panel{background:white;border:1px solid #dce3e9;border-top:0;border-radius:0 0 10px 10px;padding:22px;scroll-margin-top:58px}.tab-panel[hidden]{display:none}.tab-panel>*:last-child{margin-bottom:0}h2{margin:0 0 5px;font-size:20px}h3{font-size:16px;margin:24px 0 10px}h4{font-size:13px;margin:15px 0 5px}.hint{margin:0 0 20px;max-width:960px}.scroll{position:relative;overflow:auto;border:1px solid #e0e6ed;border-radius:7px;max-height:700px;margin-bottom:12px}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;vertical-align:top;padding:13px 16px;border-bottom:1px solid #e5eaf0}thead th{background:#edf2f6;color:#53677b;font-size:12px;position:sticky;top:0;z-index:1;white-space:nowrap}tbody tr:last-child>th,tbody tr:last-child>td{border-bottom:0}tbody tr:nth-child(even){background:#fafbfd}tbody>tr>th{white-space:nowrap;font-size:13px;font-weight:600}tbody tr:hover{background:#f2f8f7}.value,.rate{font-variant-numeric:tabular-nums;color:#1e3446;font-size:17px;font-weight:650}.production-amount{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.production-amount>span{font-size:12px}.badge{display:inline-block;font-size:11px;background:#edf1f5;color:#53677b;padding:3px 8px;border-radius:4px;white-space:nowrap}.badge.warn{background:#ffe3e3;color:#b02a37}small{display:block}.empty{color:#8b96a2;font-size:12px;margin:0}.missing{font-size:12px;color:#a66318}.applied{opacity:.7}details{margin:14px 0;border:1px solid #dde5ec;border-radius:6px;background:white}summary{cursor:pointer;font-size:13px;font-weight:600;padding:10px 13px;color:#203143}summary:hover{background:#f7fafc}.detail-body{padding:4px 13px 14px}td details{margin:8px 0 0;border-style:dashed;background:#fbfcfd}td summary{padding:6px 10px;font-size:12px}textarea{display:block;width:100%;min-width:240px;border:1px solid #c7d3dd;border-radius:5px;background:#f5f8fa;padding:10px;resize:vertical;font:13px/1.6 ui-monospace,monospace;word-break:break-all}.copy{margin-top:8px;background:#08766c;color:white;border:0;border-radius:5px;padding:8px 14px;cursor:pointer;font-size:12px}#production-schedule table{min-width:680px}#production-schedule td{width:39%}#order-schedule table{min-width:790px}#discount-schedule table{min-width:780px}#discount-schedule .scroll{max-height:none}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,monospace;margin:0;max-height:450px;overflow:auto}.formula-box{background:#f0f7f6;border-left:4px solid #08766c;padding:10px 14px;margin:8px 0 14px;border-radius:4px;color:#143d38;font-weight:600}.theory-card{background:#ffffff;border:1px solid #dce4eb;border-radius:8px;padding:18px 20px;margin-bottom:18px;box-shadow:0 1px 3px rgba(0,0,0,0.04)}.theory-section{margin-bottom:16px}.theory-section:last-child{margin-bottom:0}.theory-tag{display:inline-block;font-size:12px;font-weight:700;padding:3px 10px;border-radius:4px;margin-bottom:8px}.tag-reason{background:#e8f4f8;color:#0b6678;border-left:3px solid #0b6678}.tag-concept{background:#f0f8ed;color:#2e7d32;border-left:3px solid #2e7d32}.tag-math{background:#fdf6e7;color:#b26a00;border-left:3px solid #b26a00}.tag-code{background:#f3f0f9;color:#5e35b1;border-left:3px solid #5e35b1}.theory-content{font-size:13.5px;line-height:1.65;color:#2c3e50}.theory-content p{margin:4px 0 8px}.theory-content ul{margin:4px 0 8px;padding-left:20px}.theory-content li{margin-bottom:4px}.source-link{display:block;color:#08766c;font:12px/1.8 ui-monospace,monospace;overflow-wrap:anywhere;text-decoration:none}.source-link:hover code{text-decoration:underline}.source-code{background:#f5f8fa;border:1px solid #e0e6ed;padding:12px 14px;max-height:550px;white-space:pre;overflow:auto;font-size:12px}code{overflow-wrap:anywhere}footer{margin-top:20px;padding-top:12px;border-top:1px solid #d5dde6;color:#84909d;font-size:12px;text-align:center}footer p{margin:4px 0}#copy-status{position:fixed;right:20px;bottom:18px;background:#203143;color:white;padding:9px 15px;border-radius:6px;font-size:13px}#copy-status:empty{display:none}.legend{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}.legend span{padding:3px 10px;border-radius:3px;font-size:12px;border:1px solid #e3e8ee}.xl-wrap{max-height:760px}.xl{font-size:13px;border-collapse:separate;border-spacing:0}.xl.flow{min-width:1500px}.xl.mat{min-width:1200px}.xl.pnl{min-width:1150px}.xl th,.xl td{padding:5px 10px;border-bottom:1px solid #e6eaef;border-right:1px solid #eef1f4;text-align:right;white-space:nowrap;vertical-align:middle}.xl thead th{background:#1f2b3d;color:#fff;text-align:center;font-size:12px;border-right:1px solid #33435a}.xl thead tr.g th{top:0;height:32px;font-size:13px;font-weight:700}.xl thead tr.h th{top:32px;background:#2c3c53;color:#dfe7f1}.xl tbody tr:nth-child(even){background:transparent}.xl tbody tr:hover td{filter:brightness(.96)}.xl td.d{text-align:left;font-weight:600;color:#203143;background:#fff;position:sticky;left:0;z-index:1}.xl .sep{border-left:3px solid #b9c4d1}.xl thead .sep{border-left:3px solid #55667f}.x-prod{color:#c00000;font-style:italic}.x-sale{color:#1f6fd1;font-style:italic}.x-dem{color:#203143}.x-lost{background:#ffd7da;color:#c00000;font-style:italic;font-weight:600}.off{background:#dfe2e6}.x-stock{background:#d5e8c8;font-weight:700;color:#1d2b1a}.x-stock.low{background:#fff2cc}.x-stock.zero{background:#ffe08a}.x-arr{color:#2e7d32;font-style:italic;font-weight:600}.x-ss{background:#e3ecf8;color:#1d3a66;font-weight:600}.x-ss.none{background:#eef1f4;color:#9aa5b1;font-weight:400;text-align:center}.x-cost{color:#53677b}.x-pl{font-weight:700;color:#1e3446}.x-pl.neg{color:#c00000}.xl tr.actual td{opacity:.92}.xl tr.boundary td{border-top:3px solid #08766c}.xl tr.total td{border-top:2px solid #1f2b3d;font-weight:700;background:#f2f5f8}.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:3px;font-weight:600}.tag.actual{background:#e9edf2;color:#53677b}.tag.plan{background:#08766c;color:#fff}.tag.proj{background:#d9efec;color:#08766c}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin:0 0 18px}.kpi{border:1px solid #dce3e9;border-radius:8px;padding:12px 14px;background:#fafbfd}.kpi span{display:block;font-size:12px;color:#667686}.kpi b{font-size:20px;font-variant-numeric:tabular-nums}.kpi b.neg{color:#c00000}.chart-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:0 0 18px}.chart-pair .chart{margin:0;min-width:0}@media(max-width:900px){.chart-pair{grid-template-columns:1fr}}.chart{margin:0 0 18px;border:1px solid #e0e6ed;border-radius:7px;padding:12px 14px 6px}.chart figcaption{font-size:13px;font-weight:650}.plot{min-height:120px}.soft-note{color:#9aa5b1;font-size:12px;margin:-6px 0 12px}.mult-bar{display:flex;align-items:center;gap:14px;margin:0 0 14px}.mult-bar input{flex:1;max-width:520px;accent-color:#08766c}.mult-bar output{font-size:18px;font-weight:700;color:#08766c;min-width:150px}.mult-pane{animation:mult-in .25s ease}@keyframes mult-in{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.mult-pane{animation:none}}@media(max-width:680px){main{padding:16px 10px}h1{font-size:26px}.period{font-size:15px}.period span{display:block;margin:0}nav button{padding:10px 13px;font-size:13px}.tab-panel{padding:16px 10px}th,td{padding:11px 12px}}@media print{nav,button,#copy-status{display:none!important}.tab-panel[hidden]{display:block}.tab-panel{border:0;padding:12px 0}.scroll,pre{max-height:none;overflow:visible}thead th{position:static}}'''
 
 SCRIPT = '''const tabs=[...document.querySelectorAll('[role="tab"]')];function activate(id,focus=false){const chosen=tabs.find(t=>t.getAttribute('aria-controls')===id);if(!chosen)return;for(const tab of tabs){const on=tab===chosen;tab.setAttribute('aria-selected',String(on));tab.tabIndex=on?0:-1;document.getElementById(tab.getAttribute('aria-controls')).hidden=!on}if(focus)chosen.focus();drawPlots()}for(const tab of tabs){tab.addEventListener('click',()=>{const id=tab.getAttribute('aria-controls');activate(id);history.replaceState(null,'','#'+id);window.scrollTo({top:0,behavior:'instant'})});tab.addEventListener('keydown',event=>{let i=tabs.indexOf(tab);if(event.key==='ArrowRight')i=(i+1)%tabs.length;else if(event.key==='ArrowLeft')i=(i-1+tabs.length)%tabs.length;else if(event.key==='Home')i=0;else if(event.key==='End')i=tabs.length-1;else return;event.preventDefault();activate(tabs[i].getAttribute('aria-controls'),true);window.scrollTo({top:0,behavior:'instant'})})}function revealHash(){const target=document.getElementById(location.hash.slice(1));if(!target)return;const panel=target.closest('.tab-panel');if(panel)activate(panel.id);if(target.tagName==='DETAILS'){target.open=true;target.scrollIntoView({block:'start'})}}revealHash();window.addEventListener('hashchange',revealHash);document.addEventListener('click',async event=>{const button=event.target.closest('button[data-copy]');if(!button||button.disabled)return;const field=document.getElementById(button.dataset.copy);let ok=false;try{if(navigator.clipboard){await navigator.clipboard.writeText(field.value);ok=true}}catch(error){}if(!ok){field.focus();field.select();field.setSelectionRange(0,field.value.length);try{ok=document.execCommand('copy')}catch(error){}}const status=document.getElementById('copy-status');status.textContent=ok?'생산 순서를 복사했습니다':'선택된 JobID 순서를 직접 복사하세요.';setTimeout(()=>status.textContent='',3500)});const mult=document.getElementById('ss-mult');if(mult){const panes=[...document.querySelectorAll('[data-mult]')],out=document.getElementById('ss-mult-value'),labels=mult.dataset.labels.split(',');mult.addEventListener('input',()=>{for(const pane of panes)pane.hidden=pane.dataset.mult!==mult.value;out.textContent=labels[mult.value];drawPlots()})}function drawPlots(){if(!window.Plotly)return;for(const el of document.querySelectorAll('[data-plot]:not([data-drawn])')){if(!el.offsetParent)continue;const spec=JSON.parse(el.dataset.plot);el.textContent='';Plotly.newPlot(el,spec.data,spec.layout,{displaylogo:false,responsive:true});el.dataset.drawn='1'}}window.addEventListener('load',drawPlots);'''
