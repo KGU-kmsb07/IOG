@@ -1,4 +1,4 @@
-"""IOG 5.1 — load → forecast → plan → output.
+"""IOG 5.1.1 — load → forecast → plan → output.
 사용자 선택은 수요모델과 할인 모드 두 가지뿐이고, 나머지는 계산 결과를 그대로 출력한다."""
 import argparse
 import sys
@@ -37,7 +37,7 @@ IG_LONG_ITERATIONS = 400
 
 
 def parse_args(argv):
-    ap = argparse.ArgumentParser(description='IOG 5.1 Lean DSS')
+    ap = argparse.ArgumentParser(description='IOG 5.1.1 Lean DSS')
     ap.add_argument('--as-of', help='기준시각 ISO (기본: 지금, KST)')
     ap.add_argument('--week', choices=('current', 'next'), default='next', help='입력 대상 주간 (기본: 다음 주)')
     ap.add_argument('--model', action='append', default=[], metavar='P=ID', help='수요모델 지정, 예: P1=timesfm+fx')
@@ -120,7 +120,7 @@ def history_days(policy):
 
 
 def plan(state, as_of, endgame, rules, policy, calendar, observations, exogenous, tables, *,
-         week='next', models=None, discount=None, interactive=False, log=print):
+         week='next', models=None, discount=None, interactive=False, multipliers=(1.0,), log=print):
     """상태(STATUS 또는 재현 테스트의 가상 상태) + 기준시각 → 예측·생산·발주·순서·할인 결정.
     state: sys_today, plan_start, inventory, pending_orders, planned_production. 실전(main)과 재현 테스트가 같이 쓴다."""
     models = models or {}
@@ -181,10 +181,33 @@ def plan(state, as_of, endgame, rules, policy, calendar, observations, exogenous
     log(f'\n[2] 안전재고 Z*={ssm.z_star(rules):.4f} · ' + ', '.join(f'{p} σ={sigma[p]:,.0f} SS*={ss_fg[p]:,}' for p in PRODUCTS)
         + ' · 자재 ' + ', '.join(f'{m} {v:,}' for m, v in ss_m.items()) + f' (ρ={rho:.3f})')
 
-    # ── plan: 생산량 + 발주 ──
+    # ── plan: 생산량 + 발주 (실행 계획은 ×1) + 보고서용 생산 안전재고 배수별 계획 ──
+    # 생산은 입력 주간이 고정되고 발주는 매일 다시 고칠 수 있어, 배수는 완제품 SS*에만 건다(자재 SS는 그대로).
+    # 배수별 생산·발주·손익(NEH 추정)과 입력 주간 순서(IG)를 모두 계산해 보고서 슬라이더로 비교한다. 터미널·CSV는 ×1.
     demand = {p: forecasts[p]['demand'] for p in PRODUCTS}
-    supply = plan_supply(days, demand, state['inventory'], state['pending_orders'], fg_t, mat_t, rules, calendar,
-                         locked, early)
+    elasticity = policy['discount']['elasticity']
+    week_days = [d for d in days if ctx.plan_start <= d <= input_end]
+    neh_makespan, options = {}, []
+    for k in multipliers:
+        ss_k = {p: ssm.scale_fg(ss_fg[p], k, rules) for p in PRODUCTS}
+        fg_k = {p: ssm.fg_targets(ss_k[p], days, endgame, ratio, rules) for p in PRODUCTS}
+        sup = plan_supply(days, demand, state['inventory'], state['pending_orders'], fg_k, mat_t, rules, calendar,
+                          locked, early)
+        prod = {}
+        for (p, d), jobs in sup['jobs'].items():
+            if jobs:
+                key = (p, d.weekday(), jobs)
+                if key not in neh_makespan:
+                    neh_makespan[key] = schedule(tables[p][key[1]], jobs, policy, full=False, label='')['makespan']
+                prod[(p, d)] = {'jobs': jobs, 'makespan': neh_makespan[key]}
+        rows = simulate(days, state['inventory'], [*state['pending_orders'], *sup['orders']], prod, demand, {}, rules,
+                        elasticity)
+        options.append({'multiplier': k, 'ss': ss_k, 'fg_targets': fg_k, 'supply': sup, 'summary': summarize(rows),
+                        'daily': [{key: r[key] for key in ('date', 'P1_close', 'P2_close', 'P1_lost', 'P2_lost')} for r in rows],
+                        'week_ext': sum(r['ext'] for r in rows if r['date'] in week_days)})
+    for o in options:
+        o['overtime_extra'] = o['week_ext'] - options[0]['week_ext']
+    ss_used, fg_t, supply = options[0]['ss'], options[0]['fg_targets'], options[0]['supply']
     log(f'[3] 발주 DP {supply["rounds"]}회 · 신규 발주 {len(supply["orders"])}건'
         + (f' · 자재 부족으로 생산 상한 {len(supply["caps"])}건' if supply['caps'] else '')
         + (f' · 입력 완료 생산일 {len({d for _, d in locked})}일 고정' if locked else ''))
@@ -194,11 +217,14 @@ def plan(state, as_of, endgame, rules, policy, calendar, observations, exogenous
     log('[4] 생산 순서 (입력 구간: NEH→IG, 이후: NEH)', flush=True)
     todo = [((p, d), (p, d.weekday(), jobs, d <= input_end))
             for (p, d), jobs in sorted(supply['jobs'].items(), key=lambda kv: (kv[0][1], kv[0][0])) if jobs]
+    # 보고서 슬라이더용: 다른 배수의 입력 주간 순서도 IG로 (같은 요일·Job 수는 한 번만 계산)
+    extra = [(o, (p, d), (p, d.weekday(), jobs, True)) for o in options[1:]
+             for (p, d), jobs in o['supply']['jobs'].items() if jobs and d in week_days and (p, d) not in locked]
     with fc.cpu_pool() as pool:
-        for (p, d), key in todo:
+        for key in [key for _, key in todo] + [key for _, _, key in extra]:
             if key not in cache:
-                cache[key] = pool.submit(schedule, tables[p][key[1]], key[2], policy, full=key[3],
-                                         label=f'{p}-{key[1]}-{key[2]}')
+                cache[key] = pool.submit(schedule, tables[key[0]][key[1]], key[2], policy, full=key[3],
+                                         label=f'{key[0]}-{key[1]}-{key[2]}')
         printed = set()
         for (p, d), key in todo:
             schedules[(p, d)] = s = cache[key].result()
@@ -206,11 +232,14 @@ def plan(state, as_of, endgame, rules, policy, calendar, observations, exogenous
                 printed.add(key)
                 log(f'   {d} {p} {key[2]:>3} Jobs  ' + ' → '.join(f'{k} {v:,}' for k, v in s['stages'].items())
                     + f'  ({s["seconds"]:.1f}s)', flush=True)
+        for o in options:
+            o['week_schedules'] = {k: v for k, v in schedules.items() if k[1] in week_days} if o is options[0] else {}
+        for o, pd, key in extra:
+            o['week_schedules'][pd] = cache[key].result()
     production = {k: {'jobs': len(s['sequence']), 'makespan': s['makespan']} for k, s in schedules.items()}
 
     # ── plan: 할인 ──
     orders = [*state['pending_orders'], *supply['orders']]
-    elasticity = policy['discount']['elasticity']
     base_daily = simulate(days, state['inventory'], orders, production, demand, {}, rules, elasticity)
     mode = discount or ask('할인 모드 선택', [(m, dsc.MODE_LABELS[m]) for m in dsc.MODES], 'none', interactive)
     rates = {}
@@ -271,8 +300,12 @@ def plan(state, as_of, endgame, rules, policy, calendar, observations, exogenous
         'days': days, 'input_end': input_end, 'order_day': order_day, 'discount_mode': mode, 'locked': locked,
         'forecast': forecasts,
         'safety': {'critical_ratio': ssm.critical_ratio(rules), 'z_star': ssm.z_star(rules),
-                   'lead_days': rules['lead']['M2']['urgent'], 'sigma': sigma, 'rho': rho, 'fg': ss_fg,
+                   'lead_days': rules['lead']['M2']['urgent'], 'sigma': sigma, 'rho': rho, 'fg': ss_used,
+                   'fg_base': ss_fg, 'fg_multiplier': options[0]['multiplier'],
                    'fg_targets': fg_t, 'material': ss_m, 'material_targets': mat_t},
+        'multipliers': [{key: o[key] for key in ('multiplier', 'ss', 'week_schedules', 'daily', 'summary', 'week_ext',
+                                                       'overtime_extra')}
+                        for o in options],
         'production_days': {p: [d for d in days if ssm.production_allowed(p, d, rules, calendar)] for p in PRODUCTS},
         'supply': supply, 'schedules': schedules, 'discounts': rates,
         'daily': daily, 'summary': summarize(daily), 'warnings': warnings,
@@ -286,7 +319,7 @@ def main(argv=None):
     policy = ask_training_months(load_policy(PATHS['policy']), not args.yes)
     state = load_status(PATHS['status'])
     endgame = parse_date(PATHS['endgame'].read_text(encoding='utf-8').strip())
-    print(f'IOG 5.1 · {state["meta"]["round_id"]} {state["meta"]["team"]} · 기준시각 {as_of:%Y-%m-%d %H:%M} KST')
+    print(f'IOG 5.1.1 · {state["meta"]["round_id"]} {state["meta"]["team"]} · 기준시각 {as_of:%Y-%m-%d %H:%M} KST')
 
     if state['sys_today'] < as_of.date():
         raise SystemExit(f'[중단] STATUS의 sys_today({state["sys_today"]})가 기준일({as_of.date()})보다 과거입니다. '
@@ -319,7 +352,7 @@ def main(argv=None):
 
     out = plan(state, as_of, endgame, rules, policy, calendar, observations, exogenous, tables, week=args.week,
                models=dict(item.split('=', 1) for item in args.model), discount=args.discount,
-               interactive=not args.yes)
+               interactive=not args.yes, multipliers=ssm.FG_MULTIPLIERS)
     days, input_end, total = out['days'], out['input_end'], out['summary']
     result = {
         'meta': {'run_id': f'{datetime.now(KST):%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:8]}', 'as_of': as_of,
@@ -334,7 +367,7 @@ def main(argv=None):
         'rules': rules, 'policy': policy, 'market_check': market_check,
         'state': {k: state[k] for k in ('inventory', 'pending_orders', 'planned_production')},
         'actuals': actual_flow(state), 'actual_pnl': ledger_daily(state), 'checks': checks,
-        **{k: out[k] for k in ('forecast', 'safety', 'locked', 'production_days', 'supply', 'schedules',
+        **{k: out[k] for k in ('forecast', 'safety', 'multipliers', 'locked', 'production_days', 'supply', 'schedules',
                                'discounts', 'daily', 'summary', 'warnings')},
     }
     run_dir = publish(PATHS['outputs'], result['meta']['run_id'], result)

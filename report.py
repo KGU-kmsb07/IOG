@@ -7,6 +7,7 @@ import ast
 import csv
 import hashlib
 import json
+import math
 import re
 import shutil
 from datetime import date, datetime, timedelta
@@ -141,6 +142,60 @@ def _detail(title, body, ident=''):
 
 def _pairs(items):
     return _table(['항목', '값'], [_row([escape(str(k)), escape(str(v))]) for k, v in items])
+
+
+# ── 그래프: plotly (교수님 대시보드와 같은 라이브러리) ─────────────────────────────
+PLOTLY = '<script defer src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>'
+SERIES_COLOR = {'P1': '#2a78d6', 'P2': '#eb6834', 'M1': '#2a78d6', 'M2': '#eb6834', 'M3': '#1baf7a'}  # 색약 검증 통과
+
+
+def _chart(dates, series, *, title, unit='개', boundary=None, height=320):
+    """dates: 날짜 목록. series: dict(label, color, values[날짜순, None=값 없음], style=solid|hatch|line|dash, slot=막대 칸).
+    같은 slot의 막대는 같은 자리(위 = 재고, 아래 = 결품). 사양(JSON)만 담고, 보일 때 그린다(숨은 div는 폭이 0)."""
+    if not dates or all(v is None for s in series for v in s['values']):
+        return ''
+    xs = [d.isoformat() for d in dates]
+    traces = []
+    for s in series:
+        style = s.get('style', 'solid')
+        if style in ('solid', 'hatch'):
+            t = {'type': 'bar', 'x': xs, 'y': [v or None for v in s['values']], 'name': s['label'],
+                 'offsetgroup': str(s.get('slot', 0)), 'customdata': [abs(v) if v else None for v in s['values']],
+                 'hovertemplate': f'%{{customdata:,.0f}}{unit}', 'marker': {'color': s['color']}}
+            if style == 'hatch':
+                t['marker'] = {'color': 'white', 'line': {'color': s['color'], 'width': 1},
+                               'pattern': {'shape': '/', 'fgcolor': s['color'], 'solidity': .5}}
+        else:
+            t = {'type': 'scatter', 'mode': 'lines', 'x': xs, 'y': s['values'], 'name': s['label'],
+                 'line': {'color': s['color'], 'width': 2, 'dash': 'dash' if style == 'dash' else 'solid'},
+                 'hovertemplate': f'%{{y:,.0f}}{unit}'}
+        traces.append(t)
+    layout = {'height': height, 'barmode': 'group', 'bargap': .25, 'hovermode': 'x unified',
+              'margin': {'l': 64, 'r': 12, 't': 10, 'b': 36}, 'legend': {'orientation': 'h', 'x': 0, 'y': 1.02, 'yanchor': 'bottom'},
+              'font': {'family': 'system-ui, sans-serif', 'color': '#203143', 'size': 12},
+              'paper_bgcolor': 'white', 'plot_bgcolor': 'white',
+              'xaxis': {'type': 'date', 'tickformat': '%m/%d', 'gridcolor': '#eef1f4', 'hoverformat': '%m/%d (%a)'},
+              'yaxis': {'tickformat': ',.0f', 'gridcolor': '#e5eaf0', 'zerolinecolor': '#8b96a2', 'zerolinewidth': 1}}
+    if boundary:
+        bx = (datetime.combine(boundary, datetime.min.time()) - timedelta(hours=12)).isoformat()   # 전날과 경계일 사이
+        layout['shapes'] = [{'type': 'line', 'x0': bx, 'x1': bx, 'yref': 'paper', 'y0': 0, 'y1': 1,
+                             'line': {'color': '#53677b', 'width': 1, 'dash': 'dot'}}]
+        layout['annotations'] = [{'x': bx, 'y': 1, 'yref': 'paper', 'text': ' 계획 →', 'showarrow': False, 'xanchor': 'left',
+                                  'yanchor': 'top', 'font': {'size': 11, 'color': '#53677b'}}]
+    spec = json.dumps({'data': traces, 'layout': layout}, ensure_ascii=False)
+    return (f'<figure class="chart"><figcaption>{escape(title)}</figcaption>'
+            f'<div class="plot" data-plot="{escape(spec, quote=True)}" role="img" aria-label="{escape(title, quote=True)}">'
+            '<p class="empty">그래프를 그리려면 인터넷 연결이 필요합니다 (plotly).</p></div></figure>')
+
+
+def _stock_chart(rows, title, boundary=None):
+    """교수님 대시보드 형식: 남은 재고는 위로, 결품은 아래로(빗금)."""
+    series = []
+    for i, p in enumerate(PRODUCTS):
+        series += [{'label': f'{p} 남은 재고', 'color': SERIES_COLOR[p], 'slot': i, 'values': [r[f'{p}_close'] for r in rows]},
+                   {'label': f'{p} 결품 (아래)', 'color': SERIES_COLOR[p], 'style': 'hatch', 'slot': i,
+                    'values': [-r[f'{p}_lost'] for r in rows]}]
+    return _chart([r['date'] for r in rows], series, title=title, boundary=boundary)
 
 
 def _card(reason, concept, formula, code):
@@ -294,7 +349,9 @@ def _theory(result, registry):
     cu, co, lead = rules['shortage_unit'], rules['fg_holding'], ss['lead_days']
     ratio = policy['safety_stock']['endgame_residual_ratio']
     fg_rows = [_row([p, _n(ss['sigma'][p]), f'{_n(ss["fg"][p])}개', f'{_n(ss["fg_targets"][p][horizon_end])}개',
-                     escape(f'ceil({ss["z_star"]:.4f} × {ss["sigma"][p]:,.0f} × √{lead} / {ipj:,}) × {ipj:,}')])
+                     escape(f'ceil({ss["z_star"]:.4f} × {ss["sigma"][p]:,.0f} × √{lead} / {ipj:,}) × {ipj:,}'
+                            + (f' = {ss["fg_base"][p]:,} → 생산 배수 ×{ss["fg_multiplier"]:g}'
+                               if ss.get('fg_multiplier', 1.0) != 1.0 else ''))])
               for p in PRODUCTS]
     separate = ssm.material_safety_stock(ss['sigma'], 1.0, rules)      # ρ=1 = 제품별로 따로 쌓은 경우
     mat_rows = []
@@ -516,18 +573,19 @@ def render_html(result, rows):
         button = f'<button type="button" class="copy" data-copy="{key}">JobID 순서 복사</button>' if copyable else ''
         return _detail('JobID 순서 펼치기', field + button)
 
-    def production_cell(p, d, copyable):
+    def production_cell(p, d, copyable, sched=None):
+        schedules_ = schedules if sched is None else sched
         note = ''
         if (p, d) in locked:
-            ours = len(schedules[(p, d)]['sequence']) if (p, d) in schedules else 0
+            ours = len(schedules_[(p, d)]['sequence']) if (p, d) in schedules_ else 0
             note = ('<p class="warning">이미 입력됨 · 수정 불가'
                     + (f' · 입력 {locked[(p, d)]} Jobs 중 자재 부족으로 {ours} Jobs만 생산 예상'
                        if ours != locked[(p, d)] else '') + '</p>')
         elif (p, d) in entered:
-            ours = len(schedules[(p, d)]['sequence']) if (p, d) in schedules else 0
+            ours = len(schedules_[(p, d)]['sequence']) if (p, d) in schedules_ else 0
             if entered[(p, d)] != ours:
                 note = f'<p class="warning">게임에 이미 입력된 계획 {entered[(p, d)]} Jobs → {ours} Jobs로 수정</p>'
-        s = schedules.get((p, d))
+        s = schedules_.get((p, d))
         if not s:
             empty = '신규 생산 없음' if d in production_days[p] else '생산 불가일 (비거래일)'
             return f'<span class="empty">{empty}</span>' + note
@@ -540,16 +598,12 @@ def render_html(result, rows):
                 + note + sequence(','.join(map(str, s['sequence'])), copyable))
 
     def stage(d):
-        if any((p, d) in locked for p in PRODUCTS):
-            return '<small>이미 입력됨</small>'
-        if d <= input_end:
-            return '<span class="badge">지금 입력</span>'
-        return '<small>예정 · NEH 추정 · 그 주에 다시 실행</small>'
+        return '<small>이미 입력됨</small>' if any((p, d) in locked for p in PRODUCTS) else ''
 
-    def production_table(day_list):
+    def production_table(day_list, sched=None):
         return _table(['생산일', *PRODUCTS], [
             f'<tr data-production-date="{d}"><th>{escape(_kdate(d))}{stage(d)}</th>'
-            + ''.join(f'<td>{production_cell(p, d, d <= input_end)}</td>' for p in PRODUCTS) + '</tr>'
+            + ''.join(f'<td>{production_cell(p, d, d <= input_end, sched)}</td>' for p in PRODUCTS) + '</tr>'
             for d in day_list])
 
     # ── 수요예측 탭
@@ -578,7 +632,19 @@ def render_html(result, rows):
     fc_rows.append('<tr class="forecast-total"><th>합계(개)</th>'
                    + ''.join(f'<td>{_n(totals[p])}</td>' for p in PRODUCTS) + '</tr>')
     origins = result['forecast'][PRODUCTS[0]]['backtest']['origins']
-    forecast_html = (
+    plan_start = meta['plan_start']
+
+    def demand_chart(p):
+        act = {r['date']: r[f'{p}_sales'] + r[f'{p}_lost'] for r in result['actuals']}
+        pred = result['forecast'][p]['demand']
+        ds = sorted(d for d in {*act, *pred} if act.get(d) or pred.get(d))      # 수요 0(비거래일)은 빼서 선을 잇는다
+        return _chart(ds, [{'label': f'{p} 실제 수요 (원장)', 'color': SERIES_COLOR[p], 'style': 'line',
+                            'values': [act.get(d) or None for d in ds]},
+                           {'label': f'{p} 예측 ({result["forecast"][p]["model"]})', 'color': SERIES_COLOR[p], 'style': 'dash',
+                            'values': [pred.get(d) or None for d in ds]}],
+                      title=f'{p} 수요 · 실제 → 예측', boundary=next((d for d in ds if d >= plan_start), None))
+
+    forecast_html = (''.join(demand_chart(p) for p in PRODUCTS) +
         '<p class="hint">선택 모델 · ' + ' / '.join(f'{p}: {escape(result["forecast"][p]["model"])}' for p in PRODUCTS)
         + f' · 백테스트 기준점 토요일 23:59 {len(origins)}주 ({origins[0]} ~ {origins[-1]})</p>'
         + '<h3>수요예측 · 예상 수량</h3>'
@@ -602,8 +668,7 @@ def render_html(result, rows):
                        if entry_quantity(o, state['pending_orders']) != o['quantity'] else '')
                     + f'<small>입고 {escape(_kdate(o["arrival"]))}</small>' for o in hit)
                                        or '<span class="empty">신규 발주 없음</span>') + '</td>')
-            when = '<span class="badge">지금 입력</span>' if d == days[0] else '<small>예정 · 그날 다시 실행</small>'
-            body.append(f'<tr data-order-date="{d}"><th>{escape(_kdate(d))}{when}</th>{"".join(cells)}</tr>')
+            body.append(f'<tr data-order-date="{d}"><th>{escape(_kdate(d))}</th>{"".join(cells)}</tr>')
         return _table(['발주일 · 입력일', *heads], body)
 
     pending_rows = [_row([escape(_kdate(o['order_date'])), o['material'], MODE_KOR[o['mode']], _n(o['quantity']),
@@ -611,21 +676,56 @@ def render_html(result, rows):
     ss_rows = [_row([k, f'{_n(ss["fg"][k])}개' if k in ss['fg'] else f'{_n(ss["material"][k])}개',
                      _n(daily[input_end][f'{k}_close']), _n(daily[horizon_end][f'{k}_close'])])
                for k in (*PRODUCTS, *MATERIALS)]
-    order_html = (
+    material_chart = _chart(days, [{'label': f'{m} (자재 SS {_n(ss["material"][m])})', 'color': SERIES_COLOR[m], 'slot': i,
+                                    'values': [daily[d][f'{m}_close'] for d in days]} for i, m in enumerate(MATERIALS)],
+                            title='자재 마감 재고 예상 (계획)')
+    order_html = (material_chart +
         '<h3>현재 재고 · 개</h3>' + _pairs([(k, _n(state['inventory'][k])) for k in (*PRODUCTS, *MATERIALS)])
         + '<h3>안전재고와 예상 재고 · 개</h3>'
         + _table(['품목', 'SS*', f'{input_end} 마감 예상', f'{horizon_end} 마감 예상'], ss_rows)
-        + f'<h3>신규 발주</h3><p class="hint">발주는 그날 하루분만 입력할 수 있습니다. {escape(_kdate(days[0]))} 줄만 '
-        '지금 입력하고, 이후 날짜는 그날 다시 실행해 확정하세요. 입고일은 수량 아래에 표시합니다. '
+        + '<h3>신규 발주</h3><p class="hint">발주는 그날 하루분만 입력할 수 있습니다. 입고일은 수량 아래에 표시합니다. '
         '기확정 발주는 다시 입력하지 마세요.</p>' + order_table(days)
         + _detail('기확정 발주 · 재입력 금지', _table(['발주일', '자재', '방식', '수량', '입고 예정'], pending_rows),
                   'committed-orders'))
 
     # ── 생산 탭
-    production_html = (
-        f'<p class="hint">지금부터 종료일까지 전체 계획입니다. 입력 주간(~{escape(_kdate(input_end))})은 NEH → IG 결과이니 '
-        'JobID 순서를 복사해 CUSTOM으로 입력하세요. 그 뒤는 NEH 추정이며 매 실행마다 다시 계산됩니다.</p>'
-        + production_table(days))
+    def multiplier_html():
+        """배수별로 미리 계산한 계획을 슬라이더로 바꿔 본다. 입력 주간 생산량·JobID 순서가 그 배수 기준(생산만 바뀜)."""
+        opts = result.get('multipliers') or []
+        week = [d for d in days if d <= input_end]
+        later = [d for d in days if d > input_end]
+        if len(opts) <= 1:
+            return (_stock_chart(result['daily'], '완제품 남은 재고 · 결품 (계획)')
+                    + f'<p class="hint">입력 주간(~{escape(_kdate(input_end))})은 NEH → IG 결과이니 JobID 순서를 복사해 '
+                    'CUSTOM으로 입력하세요. 그 뒤는 NEH 추정입니다.</p>' + production_table(days))
+        base = opts[0]['summary']['profit']
+        panes, neg = [], ' class="neg"'
+        for i, o in enumerate(opts):
+            s = o['summary']
+            kpis = [('P1 · P2 안전재고', f'{_n(o["ss"]["P1"])} · {_n(o["ss"]["P2"])}개', False),
+                    (f'예상 손익 (×1 대비 {s["profit"] - base:+,.0f})', f'{_n(s["profit"])}원', s['profit'] < 0),
+                    ('예상 결품', f'{_n(sum(s["lost_sales"].values()))}개', False),
+                    ('재고유지비', f'{_n(s["fg_holding"])}원', False),
+                    ('잔업 우려 (입력 주간)', f'+{_n(o["overtime_extra"])}원' if o['overtime_extra'] > 0 else '없음',
+                     o['overtime_extra'] > 0)]
+            panes.append(f'<div class="mult-pane" data-mult="{i}"{"" if i == 0 else " hidden"}>'
+                         '<div class="kpis">' + ''.join(f'<div class="kpi"><span>{escape(t)}</span><b{neg if bad else ""}>'
+                                                       f'{escape(v)}</b></div>' for t, v, bad in kpis) + '</div>'
+                         + ('<p class="soft-note">×1이 아니면 종료일에 잉여 재고가 많이 남을 수 있습니다.</p>'
+                            if o['multiplier'] != 1.0 else '')
+                         + _stock_chart(o['daily'], f'×{o["multiplier"]:g} · 완제품 남은 재고 · 결품 (생산 순서는 NEH 추정)')
+                         + f'<h4>입력 주간 생산 · ×{o["multiplier"]:g} (NEH → IG, JobID 복사해 CUSTOM 입력)</h4>'
+                         + production_table(week, o['week_schedules']) + '</div>')
+        labels = ','.join(f'×{o["multiplier"]:g}' for o in opts)
+        return ('<h3>생산 안전재고 배수</h3><p class="hint">슬라이더를 움직이면 그 배수로 미리 계산한 계획으로 바뀝니다 — 손익·결품·'
+                '잔업 우려·그래프(종료일까지, NEH 추정)와 입력 주간 생산량·JobID 순서. 배수는 생산에만 걸리고, 재고·발주·재고 흐름·'
+                '손익 탭과 CSV는 ×1 기준입니다.</p>'
+                f'<div class="mult-bar"><input type="range" id="ss-mult" min="0" max="{len(opts) - 1}" step="1" value="0" '
+                f'data-labels="{escape(labels, quote=True)}" aria-label="생산 안전재고 배수">'
+                f'<output id="ss-mult-value">×1</output></div>' + ''.join(panes)
+                + (f'<h3>입력 주간 이후 (×1 · NEH 추정 · 매 실행 다시 계산)</h3>' + production_table(later) if later else ''))
+
+    production_html = multiplier_html()
 
     # ── 할인 탭
     mode = meta['discount_mode']
@@ -650,7 +750,11 @@ def render_html(result, rows):
                         + ''.join(f'<td>{rate_cell(p, d)}</td>' for p in PRODUCTS) + '</tr>')
         return _table(['게임 입력일', '할인 적용일', 'P1 입력값', 'P2 입력값'], body)
 
-    discount_html = (
+    discount_days = sorted({d for _, d in rates})
+    discount_chart = _chart(discount_days, [{'label': f'{p} 할인율', 'color': SERIES_COLOR[p], 'slot': i, 'values':
+                                             [rates.get((p, d), 0) * 100 for d in discount_days]} for i, p in enumerate(PRODUCTS)],
+                            title='날짜별 할인율 (%)', unit='%') if rates else ''
+    discount_html = (discount_chart +
         f'<p class="hint">할인 모드: <strong>{escape(MODE_LABELS[mode])}</strong> · 게임에는 다음 날 적용할 값을 전날 입력합니다 '
         '(0~1, 0.05 = 5%).</p>' + discount_table(days))
 
@@ -694,7 +798,8 @@ def render_html(result, rows):
     legend = ('<p class="legend"><span class="x-prod">생산·사용</span><span class="x-sale">판매</span>'
               '<span class="x-lost">품절</span><span class="x-stock">재고</span><span class="x-ss">안전재고</span><span class="x-stock low">안전재고 미달</span>'
               '<span class="x-stock zero">재고 0</span><span class="x-arr">입고</span><span class="x-off">해당 없음</span></p>')
-    flow_html = (
+    flow_html = (_stock_chart([*[r for r in result['actuals'] if r['date'] < plan_start], *[daily[d] for d in days]],
+                              '완제품 남은 재고 · 결품 — 원장 실적 + 계획', boundary=plan_start) +
         f'<p class="hint">원장 실적({result["actuals"][0]["date"]} ~ {meta["snapshot_day"]})에 이번 계획({meta["plan_start"]} ~ '
         f'{horizon_end})을 이어 붙였습니다. 실적 재고는 현재 재고에서 생산·판매를 거꾸로 되짚은 값입니다. '
         '계획 구간의 수요는 할인 반영 수요입니다. 안전재고 열은 그날 마감 재고가 지켜야 할 목표(SS*, 종료일 직전에는 축소값)이며, '
@@ -747,7 +852,16 @@ def render_html(result, rows):
              ('완제품 유지비', total['fg_holding']), ('품절비', total['stockout']), ('제품 전환비', total['job_change'])]
     share_rows = [_row([k, _n(v), f'{v / total["expense"] * 100:.1f}%' if total['expense'] else '—'])
                   for k, v in sorted(costs, key=lambda kv: -kv[1])]
-    pnl_html = (card_html + f'<p class="hint">원장 실적({result["actual_pnl"][0]["date"]} ~ {meta["snapshot_day"]})에 '
+    cum, pnl_days, actual_cum, plan_cum = 0.0, [], [], []
+    for r in result['actual_pnl']:
+        cum += r['profit']; pnl_days.append(r['date']); actual_cum.append(cum); plan_cum.append(None)
+    plan_cum[-1] = cum                                                    # 실적 마지막 점에서 계획 선을 잇는다
+    for d in days:
+        cum += daily[d]['profit']; pnl_days.append(d); actual_cum.append(None); plan_cum.append(cum)
+    pnl_chart = _chart(pnl_days, [{'label': '실적 누적 순이익', 'color': SERIES_COLOR['P1'], 'style': 'line', 'values': actual_cum},
+                                  {'label': '계획 누적 순이익', 'color': SERIES_COLOR['P1'], 'style': 'dash', 'values': plan_cum}],
+                       title='누적 순이익 — 원장 실적 + 계획', unit='원', boundary=plan_start)
+    pnl_html = (pnl_chart + card_html + f'<p class="hint">원장 실적({result["actual_pnl"][0]["date"]} ~ {meta["snapshot_day"]})에 '
                 f'이번 계획({meta["plan_start"]} ~ {horizon_end})을 이어 붙였습니다 · 단위: 원 · '
                 '누적이 처음 0 이상이 되는 날을 흑자 전환으로 표시합니다.</p>'
                 + _xtable(pnl_groups, pnl_heads, pnl_body, 'pnl')
@@ -761,9 +875,10 @@ def render_html(result, rows):
                             else ' (사용자 지정)')
                          + f' · 7일 방향 [{escape(result["forecast"][p].get("outlook", {}).get(result["forecast"][p]["model"], ""))}]'])
                    for p in PRODUCTS]
+    selections.append(_row(['생산 안전재고 배수', '실행 계획 ×1 · 배수별 계획은 생산 탭 슬라이더에서 비교']))
     selections.append(_row(['할인 모드', escape(MODE_LABELS[mode])]))
     strategy_html = (
-        '<h3>사용자가 선택한 항목</h3><p class="hint">5.1에서 사용자가 고르는 것은 학습기간·수요모델·할인 모드뿐이고, '
+        '<h3>사용자가 선택한 항목</h3><p class="hint">5.1.1에서 사용자가 고르는 것은 학습기간·수요모델·할인 모드뿐이고(생산 안전재고 배수는 생산 탭 슬라이더로 비교), '
         '나머지는 계산 결과입니다.</p>' + _table(['항목', '선택'], selections)
         + '<h3>주의</h3>' + ('<ul>' + ''.join(f'<li>{escape(w)}</li>' for w in result['warnings']) + '</ul>'
                             if result['warnings'] else '<p class="empty">없음</p>'))
@@ -827,7 +942,7 @@ def render_html(result, rows):
     if result['warnings']:
         warning = '<div class="warning"><strong>확인 필요</strong><ul>' + ''.join(
             f'<li>{escape(w)}</li>' for w in result['warnings']) + '</ul></div>'
-    header = (f'<header><span class="eyebrow">IOG 5.1</span><h1>입력값 + 참고자료</h1>'
+    header = (f'<header><span class="eyebrow">IOG 5.1.1</span><h1>입력값 + 참고자료</h1>'
               f'<p class="period">{escape(_kdate(today))} ~ {escape(_kdate(input_end))}'
               f'<span>(게임 종료: {escape(_kdate(endgame))})</span></p>'
               f'<p class="muted">{escape(meta["round_id"])} · {escape(meta["team"])} · 계산 기준시각 {escape(_kdate(as_of))}'
@@ -837,9 +952,9 @@ def render_html(result, rows):
               + warning + '</header>')
     return ('<!doctype html><html lang="ko"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f'<title>IOG 5.1 게임 입력 · {today}</title>' + KATEX + f'<style>{CSS}</style></head><body><main>'
+            f'<title>IOG 5.1.1 게임 입력 · {today}</title>' + KATEX + PLOTLY + f'<style>{CSS}</style></head><body><main>'
             + header + '<nav role="tablist" aria-label="게임 입력 보고서">' + ''.join(nav) + '</nav>' + body
-            + '<footer><p>made by kgu-kmsb07 (IOG 5.1)</p></footer></main>'
+            + '<footer><p>made by kgu-kmsb07 (IOG 5.1.1)</p></footer></main>'
             f'<div id="copy-status" role="status" aria-live="polite"></div><script>{SCRIPT}</script></body></html>')
 
 
@@ -851,6 +966,6 @@ KATEX = ('<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8
          'onload="renderMathInElement(document.body,{delimiters:[{left:\'$$\',right:\'$$\',display:true},'
          '{left:\'$\',right:\'$\',display:false}]});"></script>')
 
-CSS = '''*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#203143;font:15px/1.65 system-ui,sans-serif}main{max-width:1220px;width:100%;margin:0 auto;padding:24px 20px 24px}header{margin-bottom:20px}.eyebrow{font-size:13px;letter-spacing:.12em;color:#08766c;font-weight:700}h1{margin:3px 0 5px;font-size:30px;letter-spacing:-1px}.period{font-size:18px;font-weight:650;margin:0}.period span{font-size:13px;color:#667686;margin-left:18px;font-weight:400}.muted,.hint,small{color:#667686;font-size:13px}.muted{margin:6px 0}.warning{padding:12px 16px;background:#fff1d9;border-left:4px solid #d5a040;border-radius:5px;font-size:13px}.warning ul{margin:4px 0 0;padding-left:18px}nav{display:flex;gap:5px;border-bottom:1px solid #d5dde6;margin:20px 0 0;overflow-x:auto;position:sticky;top:0;z-index:10;background:#f3f5f8}.tab-divider{width:1px;height:20px;background:#cbd5e1;margin:auto 6px;align-self:center;flex-shrink:0}nav button{appearance:none;white-space:nowrap;background:transparent;border:0;border-bottom:3px solid transparent;padding:12px 20px;color:#627487;font:inherit;cursor:pointer}nav button[aria-selected="true"]{border-color:#08766c;color:#08766c;font-weight:700}.tab-panel{background:white;border:1px solid #dce3e9;border-top:0;border-radius:0 0 10px 10px;padding:22px;scroll-margin-top:58px}.tab-panel[hidden]{display:none}.tab-panel>*:last-child{margin-bottom:0}h2{margin:0 0 5px;font-size:20px}h3{font-size:16px;margin:24px 0 10px}h4{font-size:13px;margin:15px 0 5px}.hint{margin:0 0 20px;max-width:960px}.scroll{position:relative;overflow:auto;border:1px solid #e0e6ed;border-radius:7px;max-height:700px;margin-bottom:12px}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;vertical-align:top;padding:13px 16px;border-bottom:1px solid #e5eaf0}thead th{background:#edf2f6;color:#53677b;font-size:12px;position:sticky;top:0;z-index:1;white-space:nowrap}tbody tr:last-child>th,tbody tr:last-child>td{border-bottom:0}tbody tr:nth-child(even){background:#fafbfd}tbody>tr>th{white-space:nowrap;font-size:13px;font-weight:600}tbody tr:hover{background:#f2f8f7}.value,.rate{font-variant-numeric:tabular-nums;color:#1e3446;font-size:17px;font-weight:650}.production-amount{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.production-amount>span{font-size:12px}.badge{display:inline-block;font-size:11px;background:#edf1f5;color:#53677b;padding:3px 8px;border-radius:4px;white-space:nowrap}.badge.warn{background:#ffe3e3;color:#b02a37}small{display:block}.empty{color:#8b96a2;font-size:12px;margin:0}.missing{font-size:12px;color:#a66318}.applied{opacity:.7}details{margin:14px 0;border:1px solid #dde5ec;border-radius:6px;background:white}summary{cursor:pointer;font-size:13px;font-weight:600;padding:10px 13px;color:#203143}summary:hover{background:#f7fafc}.detail-body{padding:4px 13px 14px}td details{margin:8px 0 0;border-style:dashed;background:#fbfcfd}td summary{padding:6px 10px;font-size:12px}textarea{display:block;width:100%;min-width:240px;border:1px solid #c7d3dd;border-radius:5px;background:#f5f8fa;padding:10px;resize:vertical;font:13px/1.6 ui-monospace,monospace;word-break:break-all}.copy{margin-top:8px;background:#08766c;color:white;border:0;border-radius:5px;padding:8px 14px;cursor:pointer;font-size:12px}#production-schedule table{min-width:680px}#production-schedule td{width:39%}#order-schedule table{min-width:790px}#discount-schedule table{min-width:780px}#discount-schedule .scroll{max-height:none}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,monospace;margin:0;max-height:450px;overflow:auto}.formula-box{background:#f0f7f6;border-left:4px solid #08766c;padding:10px 14px;margin:8px 0 14px;border-radius:4px;color:#143d38;font-weight:600}.theory-card{background:#ffffff;border:1px solid #dce4eb;border-radius:8px;padding:18px 20px;margin-bottom:18px;box-shadow:0 1px 3px rgba(0,0,0,0.04)}.theory-section{margin-bottom:16px}.theory-section:last-child{margin-bottom:0}.theory-tag{display:inline-block;font-size:12px;font-weight:700;padding:3px 10px;border-radius:4px;margin-bottom:8px}.tag-reason{background:#e8f4f8;color:#0b6678;border-left:3px solid #0b6678}.tag-concept{background:#f0f8ed;color:#2e7d32;border-left:3px solid #2e7d32}.tag-math{background:#fdf6e7;color:#b26a00;border-left:3px solid #b26a00}.tag-code{background:#f3f0f9;color:#5e35b1;border-left:3px solid #5e35b1}.theory-content{font-size:13.5px;line-height:1.65;color:#2c3e50}.theory-content p{margin:4px 0 8px}.theory-content ul{margin:4px 0 8px;padding-left:20px}.theory-content li{margin-bottom:4px}.source-link{display:block;color:#08766c;font:12px/1.8 ui-monospace,monospace;overflow-wrap:anywhere;text-decoration:none}.source-link:hover code{text-decoration:underline}.source-code{background:#f5f8fa;border:1px solid #e0e6ed;padding:12px 14px;max-height:550px;white-space:pre;overflow:auto;font-size:12px}code{overflow-wrap:anywhere}footer{margin-top:20px;padding-top:12px;border-top:1px solid #d5dde6;color:#84909d;font-size:12px;text-align:center}footer p{margin:4px 0}#copy-status{position:fixed;right:20px;bottom:18px;background:#203143;color:white;padding:9px 15px;border-radius:6px;font-size:13px}#copy-status:empty{display:none}.legend{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}.legend span{padding:3px 10px;border-radius:3px;font-size:12px;border:1px solid #e3e8ee}.xl-wrap{max-height:760px}.xl{font-size:13px;border-collapse:separate;border-spacing:0}.xl.flow{min-width:1500px}.xl.mat{min-width:1200px}.xl.pnl{min-width:1150px}.xl th,.xl td{padding:5px 10px;border-bottom:1px solid #e6eaef;border-right:1px solid #eef1f4;text-align:right;white-space:nowrap;vertical-align:middle}.xl thead th{background:#1f2b3d;color:#fff;text-align:center;font-size:12px;border-right:1px solid #33435a}.xl thead tr.g th{top:0;height:32px;font-size:13px;font-weight:700}.xl thead tr.h th{top:32px;background:#2c3c53;color:#dfe7f1}.xl tbody tr:nth-child(even){background:transparent}.xl tbody tr:hover td{filter:brightness(.96)}.xl td.d{text-align:left;font-weight:600;color:#203143;background:#fff;position:sticky;left:0;z-index:1}.xl .sep{border-left:3px solid #b9c4d1}.xl thead .sep{border-left:3px solid #55667f}.x-prod{color:#c00000;font-style:italic}.x-sale{color:#1f6fd1;font-style:italic}.x-dem{color:#203143}.x-lost{background:#ffd7da;color:#c00000;font-style:italic;font-weight:600}.off{background:#dfe2e6}.x-stock{background:#d5e8c8;font-weight:700;color:#1d2b1a}.x-stock.low{background:#fff2cc}.x-stock.zero{background:#ffe08a}.x-arr{color:#2e7d32;font-style:italic;font-weight:600}.x-ss{background:#e3ecf8;color:#1d3a66;font-weight:600}.x-ss.none{background:#eef1f4;color:#9aa5b1;font-weight:400;text-align:center}.x-cost{color:#53677b}.x-pl{font-weight:700;color:#1e3446}.x-pl.neg{color:#c00000}.xl tr.actual td{opacity:.92}.xl tr.boundary td{border-top:3px solid #08766c}.xl tr.total td{border-top:2px solid #1f2b3d;font-weight:700;background:#f2f5f8}.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:3px;font-weight:600}.tag.actual{background:#e9edf2;color:#53677b}.tag.plan{background:#08766c;color:#fff}.tag.proj{background:#d9efec;color:#08766c}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin:0 0 18px}.kpi{border:1px solid #dce3e9;border-radius:8px;padding:12px 14px;background:#fafbfd}.kpi span{display:block;font-size:12px;color:#667686}.kpi b{font-size:20px;font-variant-numeric:tabular-nums}.kpi b.neg{color:#c00000}@media(max-width:680px){main{padding:16px 10px}h1{font-size:26px}.period{font-size:15px}.period span{display:block;margin:0}nav button{padding:10px 13px;font-size:13px}.tab-panel{padding:16px 10px}th,td{padding:11px 12px}}@media print{nav,button,#copy-status{display:none!important}.tab-panel[hidden]{display:block}.tab-panel{border:0;padding:12px 0}.scroll,pre{max-height:none;overflow:visible}thead th{position:static}}'''
+CSS = '''*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#203143;font:15px/1.65 system-ui,sans-serif}main{max-width:1220px;width:100%;margin:0 auto;padding:24px 20px 24px}header{margin-bottom:20px}.eyebrow{font-size:13px;letter-spacing:.12em;color:#08766c;font-weight:700}h1{margin:3px 0 5px;font-size:30px;letter-spacing:-1px}.period{font-size:18px;font-weight:650;margin:0}.period span{font-size:13px;color:#667686;margin-left:18px;font-weight:400}.muted,.hint,small{color:#667686;font-size:13px}.muted{margin:6px 0}.warning{padding:12px 16px;background:#fff1d9;border-left:4px solid #d5a040;border-radius:5px;font-size:13px}.warning ul{margin:4px 0 0;padding-left:18px}nav{display:flex;gap:5px;border-bottom:1px solid #d5dde6;margin:20px 0 0;overflow-x:auto;position:sticky;top:0;z-index:10;background:#f3f5f8}.tab-divider{width:1px;height:20px;background:#cbd5e1;margin:auto 6px;align-self:center;flex-shrink:0}nav button{appearance:none;white-space:nowrap;background:transparent;border:0;border-bottom:3px solid transparent;padding:12px 20px;color:#627487;font:inherit;cursor:pointer}nav button[aria-selected="true"]{border-color:#08766c;color:#08766c;font-weight:700}.tab-panel{background:white;border:1px solid #dce3e9;border-top:0;border-radius:0 0 10px 10px;padding:22px;scroll-margin-top:58px}.tab-panel[hidden]{display:none}.tab-panel>*:last-child{margin-bottom:0}h2{margin:0 0 5px;font-size:20px}h3{font-size:16px;margin:24px 0 10px}h4{font-size:13px;margin:15px 0 5px}.hint{margin:0 0 20px;max-width:960px}.scroll{position:relative;overflow:auto;border:1px solid #e0e6ed;border-radius:7px;max-height:700px;margin-bottom:12px}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;vertical-align:top;padding:13px 16px;border-bottom:1px solid #e5eaf0}thead th{background:#edf2f6;color:#53677b;font-size:12px;position:sticky;top:0;z-index:1;white-space:nowrap}tbody tr:last-child>th,tbody tr:last-child>td{border-bottom:0}tbody tr:nth-child(even){background:#fafbfd}tbody>tr>th{white-space:nowrap;font-size:13px;font-weight:600}tbody tr:hover{background:#f2f8f7}.value,.rate{font-variant-numeric:tabular-nums;color:#1e3446;font-size:17px;font-weight:650}.production-amount{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.production-amount>span{font-size:12px}.badge{display:inline-block;font-size:11px;background:#edf1f5;color:#53677b;padding:3px 8px;border-radius:4px;white-space:nowrap}.badge.warn{background:#ffe3e3;color:#b02a37}small{display:block}.empty{color:#8b96a2;font-size:12px;margin:0}.missing{font-size:12px;color:#a66318}.applied{opacity:.7}details{margin:14px 0;border:1px solid #dde5ec;border-radius:6px;background:white}summary{cursor:pointer;font-size:13px;font-weight:600;padding:10px 13px;color:#203143}summary:hover{background:#f7fafc}.detail-body{padding:4px 13px 14px}td details{margin:8px 0 0;border-style:dashed;background:#fbfcfd}td summary{padding:6px 10px;font-size:12px}textarea{display:block;width:100%;min-width:240px;border:1px solid #c7d3dd;border-radius:5px;background:#f5f8fa;padding:10px;resize:vertical;font:13px/1.6 ui-monospace,monospace;word-break:break-all}.copy{margin-top:8px;background:#08766c;color:white;border:0;border-radius:5px;padding:8px 14px;cursor:pointer;font-size:12px}#production-schedule table{min-width:680px}#production-schedule td{width:39%}#order-schedule table{min-width:790px}#discount-schedule table{min-width:780px}#discount-schedule .scroll{max-height:none}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,monospace;margin:0;max-height:450px;overflow:auto}.formula-box{background:#f0f7f6;border-left:4px solid #08766c;padding:10px 14px;margin:8px 0 14px;border-radius:4px;color:#143d38;font-weight:600}.theory-card{background:#ffffff;border:1px solid #dce4eb;border-radius:8px;padding:18px 20px;margin-bottom:18px;box-shadow:0 1px 3px rgba(0,0,0,0.04)}.theory-section{margin-bottom:16px}.theory-section:last-child{margin-bottom:0}.theory-tag{display:inline-block;font-size:12px;font-weight:700;padding:3px 10px;border-radius:4px;margin-bottom:8px}.tag-reason{background:#e8f4f8;color:#0b6678;border-left:3px solid #0b6678}.tag-concept{background:#f0f8ed;color:#2e7d32;border-left:3px solid #2e7d32}.tag-math{background:#fdf6e7;color:#b26a00;border-left:3px solid #b26a00}.tag-code{background:#f3f0f9;color:#5e35b1;border-left:3px solid #5e35b1}.theory-content{font-size:13.5px;line-height:1.65;color:#2c3e50}.theory-content p{margin:4px 0 8px}.theory-content ul{margin:4px 0 8px;padding-left:20px}.theory-content li{margin-bottom:4px}.source-link{display:block;color:#08766c;font:12px/1.8 ui-monospace,monospace;overflow-wrap:anywhere;text-decoration:none}.source-link:hover code{text-decoration:underline}.source-code{background:#f5f8fa;border:1px solid #e0e6ed;padding:12px 14px;max-height:550px;white-space:pre;overflow:auto;font-size:12px}code{overflow-wrap:anywhere}footer{margin-top:20px;padding-top:12px;border-top:1px solid #d5dde6;color:#84909d;font-size:12px;text-align:center}footer p{margin:4px 0}#copy-status{position:fixed;right:20px;bottom:18px;background:#203143;color:white;padding:9px 15px;border-radius:6px;font-size:13px}#copy-status:empty{display:none}.legend{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}.legend span{padding:3px 10px;border-radius:3px;font-size:12px;border:1px solid #e3e8ee}.xl-wrap{max-height:760px}.xl{font-size:13px;border-collapse:separate;border-spacing:0}.xl.flow{min-width:1500px}.xl.mat{min-width:1200px}.xl.pnl{min-width:1150px}.xl th,.xl td{padding:5px 10px;border-bottom:1px solid #e6eaef;border-right:1px solid #eef1f4;text-align:right;white-space:nowrap;vertical-align:middle}.xl thead th{background:#1f2b3d;color:#fff;text-align:center;font-size:12px;border-right:1px solid #33435a}.xl thead tr.g th{top:0;height:32px;font-size:13px;font-weight:700}.xl thead tr.h th{top:32px;background:#2c3c53;color:#dfe7f1}.xl tbody tr:nth-child(even){background:transparent}.xl tbody tr:hover td{filter:brightness(.96)}.xl td.d{text-align:left;font-weight:600;color:#203143;background:#fff;position:sticky;left:0;z-index:1}.xl .sep{border-left:3px solid #b9c4d1}.xl thead .sep{border-left:3px solid #55667f}.x-prod{color:#c00000;font-style:italic}.x-sale{color:#1f6fd1;font-style:italic}.x-dem{color:#203143}.x-lost{background:#ffd7da;color:#c00000;font-style:italic;font-weight:600}.off{background:#dfe2e6}.x-stock{background:#d5e8c8;font-weight:700;color:#1d2b1a}.x-stock.low{background:#fff2cc}.x-stock.zero{background:#ffe08a}.x-arr{color:#2e7d32;font-style:italic;font-weight:600}.x-ss{background:#e3ecf8;color:#1d3a66;font-weight:600}.x-ss.none{background:#eef1f4;color:#9aa5b1;font-weight:400;text-align:center}.x-cost{color:#53677b}.x-pl{font-weight:700;color:#1e3446}.x-pl.neg{color:#c00000}.xl tr.actual td{opacity:.92}.xl tr.boundary td{border-top:3px solid #08766c}.xl tr.total td{border-top:2px solid #1f2b3d;font-weight:700;background:#f2f5f8}.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:3px;font-weight:600}.tag.actual{background:#e9edf2;color:#53677b}.tag.plan{background:#08766c;color:#fff}.tag.proj{background:#d9efec;color:#08766c}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin:0 0 18px}.kpi{border:1px solid #dce3e9;border-radius:8px;padding:12px 14px;background:#fafbfd}.kpi span{display:block;font-size:12px;color:#667686}.kpi b{font-size:20px;font-variant-numeric:tabular-nums}.kpi b.neg{color:#c00000}.chart{margin:0 0 18px;border:1px solid #e0e6ed;border-radius:7px;padding:12px 14px 6px}.chart figcaption{font-size:13px;font-weight:650}.plot{min-height:120px}.soft-note{color:#9aa5b1;font-size:12px;margin:-6px 0 12px}.mult-bar{display:flex;align-items:center;gap:14px;margin:0 0 14px}.mult-bar input{flex:1;max-width:520px;accent-color:#08766c}.mult-bar output{font-size:18px;font-weight:700;color:#08766c;min-width:150px}.mult-pane{animation:mult-in .25s ease}@keyframes mult-in{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.mult-pane{animation:none}}@media(max-width:680px){main{padding:16px 10px}h1{font-size:26px}.period{font-size:15px}.period span{display:block;margin:0}nav button{padding:10px 13px;font-size:13px}.tab-panel{padding:16px 10px}th,td{padding:11px 12px}}@media print{nav,button,#copy-status{display:none!important}.tab-panel[hidden]{display:block}.tab-panel{border:0;padding:12px 0}.scroll,pre{max-height:none;overflow:visible}thead th{position:static}}'''
 
-SCRIPT = '''const tabs=[...document.querySelectorAll('[role="tab"]')];function activate(id,focus=false){const chosen=tabs.find(t=>t.getAttribute('aria-controls')===id);if(!chosen)return;for(const tab of tabs){const on=tab===chosen;tab.setAttribute('aria-selected',String(on));tab.tabIndex=on?0:-1;document.getElementById(tab.getAttribute('aria-controls')).hidden=!on}if(focus)chosen.focus()}for(const tab of tabs){tab.addEventListener('click',()=>{const id=tab.getAttribute('aria-controls');activate(id);history.replaceState(null,'','#'+id);window.scrollTo({top:0,behavior:'instant'})});tab.addEventListener('keydown',event=>{let i=tabs.indexOf(tab);if(event.key==='ArrowRight')i=(i+1)%tabs.length;else if(event.key==='ArrowLeft')i=(i-1+tabs.length)%tabs.length;else if(event.key==='Home')i=0;else if(event.key==='End')i=tabs.length-1;else return;event.preventDefault();activate(tabs[i].getAttribute('aria-controls'),true);window.scrollTo({top:0,behavior:'instant'})})}function revealHash(){const target=document.getElementById(location.hash.slice(1));if(!target)return;const panel=target.closest('.tab-panel');if(panel)activate(panel.id);if(target.tagName==='DETAILS'){target.open=true;target.scrollIntoView({block:'start'})}}revealHash();window.addEventListener('hashchange',revealHash);document.addEventListener('click',async event=>{const button=event.target.closest('button[data-copy]');if(!button||button.disabled)return;const field=document.getElementById(button.dataset.copy);let ok=false;try{if(navigator.clipboard){await navigator.clipboard.writeText(field.value);ok=true}}catch(error){}if(!ok){field.focus();field.select();field.setSelectionRange(0,field.value.length);try{ok=document.execCommand('copy')}catch(error){}}const status=document.getElementById('copy-status');status.textContent=ok?'생산 순서를 복사했습니다':'선택된 JobID 순서를 직접 복사하세요.';setTimeout(()=>status.textContent='',3500)});'''
+SCRIPT = '''const tabs=[...document.querySelectorAll('[role="tab"]')];function activate(id,focus=false){const chosen=tabs.find(t=>t.getAttribute('aria-controls')===id);if(!chosen)return;for(const tab of tabs){const on=tab===chosen;tab.setAttribute('aria-selected',String(on));tab.tabIndex=on?0:-1;document.getElementById(tab.getAttribute('aria-controls')).hidden=!on}if(focus)chosen.focus();drawPlots()}for(const tab of tabs){tab.addEventListener('click',()=>{const id=tab.getAttribute('aria-controls');activate(id);history.replaceState(null,'','#'+id);window.scrollTo({top:0,behavior:'instant'})});tab.addEventListener('keydown',event=>{let i=tabs.indexOf(tab);if(event.key==='ArrowRight')i=(i+1)%tabs.length;else if(event.key==='ArrowLeft')i=(i-1+tabs.length)%tabs.length;else if(event.key==='Home')i=0;else if(event.key==='End')i=tabs.length-1;else return;event.preventDefault();activate(tabs[i].getAttribute('aria-controls'),true);window.scrollTo({top:0,behavior:'instant'})})}function revealHash(){const target=document.getElementById(location.hash.slice(1));if(!target)return;const panel=target.closest('.tab-panel');if(panel)activate(panel.id);if(target.tagName==='DETAILS'){target.open=true;target.scrollIntoView({block:'start'})}}revealHash();window.addEventListener('hashchange',revealHash);document.addEventListener('click',async event=>{const button=event.target.closest('button[data-copy]');if(!button||button.disabled)return;const field=document.getElementById(button.dataset.copy);let ok=false;try{if(navigator.clipboard){await navigator.clipboard.writeText(field.value);ok=true}}catch(error){}if(!ok){field.focus();field.select();field.setSelectionRange(0,field.value.length);try{ok=document.execCommand('copy')}catch(error){}}const status=document.getElementById('copy-status');status.textContent=ok?'생산 순서를 복사했습니다':'선택된 JobID 순서를 직접 복사하세요.';setTimeout(()=>status.textContent='',3500)});const mult=document.getElementById('ss-mult');if(mult){const panes=[...document.querySelectorAll('[data-mult]')],out=document.getElementById('ss-mult-value'),labels=mult.dataset.labels.split(',');mult.addEventListener('input',()=>{for(const pane of panes)pane.hidden=pane.dataset.mult!==mult.value;out.textContent=labels[mult.value];drawPlots()})}function drawPlots(){if(!window.Plotly)return;for(const el of document.querySelectorAll('[data-plot]:not([data-drawn])')){if(!el.offsetParent)continue;const spec=JSON.parse(el.dataset.plot);el.textContent='';Plotly.newPlot(el,spec.data,spec.layout,{displaylogo:false,responsive:true});el.dataset.drawn='1'}}window.addEventListener('load',drawPlots);'''

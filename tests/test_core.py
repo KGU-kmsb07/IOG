@@ -162,6 +162,14 @@ def test_newsvendor_safety_stock():
     assert ss % 1000 == 0 and ss == 9000            # ceil(1.2419·5000·√2 / 1000)·1000
 
 
+def test_production_safety_stock_multiplier_rounds_up_to_jobs():
+    assert ssm.scale_fg(35_000, 1.0, RULES) == 35_000
+    assert ssm.scale_fg(35_000, 1.8, RULES) == 63_000      # 63000.000…01을 64,000으로 올리지 않음
+    assert ssm.scale_fg(35_000, 1.3, RULES) == 46_000      # 45,500 → 1 Job 단위 올림
+    assert ssm.scale_fg(4_000, 2.3, RULES) == 10_000       # 9,200 → 10,000
+    assert ssm.FG_MULTIPLIERS[0] == 1.0                    # 첫 배수가 잔업 우려의 비교 기준
+
+
 def test_sigma_needs_backtest_errors():
     with pytest.raises(ValueError):
         ssm.forecast_sigma([100.0])

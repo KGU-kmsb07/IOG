@@ -53,6 +53,15 @@ def fg_safety_stock(sigma, rules):
     return math.ceil(z_star(rules) * sigma * math.sqrt(_fg_lead(rules)) / ipj) * ipj
 
 
+FG_MULTIPLIERS = (1.0, 1.3, 1.5, 1.8, 2.0, 2.3, 2.5, 2.8, 3.0)
+
+
+def scale_fg(ss, multiplier, rules):
+    """생산용 완제품 SS* × 배수, 1 Job 단위로 올림. round로 부동소수 오차(35000×1.8 = 63000.000…01)를 먼저 없앤다."""
+    ipj = rules['items_per_job']
+    return math.ceil(round(ss * multiplier) / ipj) * ipj
+
+
 def fg_targets(ss, days, endgame, ratio, rules):
     """일별 완제품 목표재고. 종료일까지 남은 날이 보충 리드타임보다 짧으면 선형으로 줄여
     종료일 당일에는 SS* × ratio만 남긴다 (잔존가치 0)."""
