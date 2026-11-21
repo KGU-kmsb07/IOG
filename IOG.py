@@ -1,4 +1,4 @@
-"""IOG 5.1.3 — load → forecast → plan → output.
+"""IOG 5.1.4 — load → forecast → plan → output.
 사용자 선택은 수요모델과 할인 모드 두 가지뿐이고, 나머지는 계산 결과를 그대로 출력한다."""
 import argparse
 import sys
@@ -37,7 +37,7 @@ IG_LONG_ITERATIONS = 400
 
 
 def parse_args(argv):
-    ap = argparse.ArgumentParser(description='IOG 5.1.3 Lean DSS')
+    ap = argparse.ArgumentParser(description='IOG 5.1.4 Lean DSS')
     ap.add_argument('--as-of', help='기준시각 ISO (기본: 지금, KST)')
     ap.add_argument('--week', choices=('current', 'next'), default='next', help='입력 대상 주간 (기본: 다음 주)')
     ap.add_argument('--model', action='append', default=[], metavar='P=ID', help='수요모델 지정, 예: P1=timesfm+fx')
@@ -111,6 +111,12 @@ def ask_training_months(policy, interactive):
                     break
                 print('   [입력 오류] 1~34 사이 숫자를 입력하세요.')
     return {**policy, 'forecast': {**policy['forecast'], 'training_months': months}}
+
+
+def discount_notice(rates):
+    """STATUS 원장에 팀이 넣은 할인이 있으면 알린다 — 그날 판매량은 할인 전 수요로 되돌려 계산한다."""
+    days = ', '.join(f'{p} {d:%m/%d} {r:.0%}' for (p, d), r in sorted(rates.items(), key=lambda kv: (kv[0][1], kv[0][0])))
+    return f'할인 감지: {days} → 그날 판매량을 할인 전 수요로 되돌려 계산합니다 (원장 대조는 할인가 기준)'
 
 
 def history_days(policy):
@@ -264,7 +270,7 @@ def plan(state, as_of, endgame, rules, policy, calendar, observations, exogenous
                              rules, policy, terminal, floors, targets)
     daily = simulate(days, state['inventory'], orders, production, demand, rates, rules, elasticity)
 
-    warnings = []
+    warnings = [discount_notice(state['discount_rates'])] if state.get('discount_rates') else []
     by_day = {r['date']: r for r in daily}
     ipj = rules['items_per_job']
     for (p, d), cap in sorted(supply['caps'].items(), key=lambda kv: (kv[0][1], kv[0][0])):
@@ -319,7 +325,7 @@ def main(argv=None):
     policy = ask_training_months(load_policy(PATHS['policy']), not args.yes)
     state = load_status(PATHS['status'], policy['discount']['elasticity'])
     endgame = parse_date(PATHS['endgame'].read_text(encoding='utf-8').strip())
-    print(f'IOG 5.1.3 · {state["meta"]["round_id"]} {state["meta"]["team"]} · 기준시각 {as_of:%Y-%m-%d %H:%M} KST')
+    print(f'IOG 5.1.4 · {state["meta"]["round_id"]} {state["meta"]["team"]} · 기준시각 {as_of:%Y-%m-%d %H:%M} KST')
 
     if state['sys_today'] < as_of.date():
         raise SystemExit(f'[중단] STATUS의 sys_today({state["sys_today"]})가 기준일({as_of.date()})보다 과거입니다. '
@@ -332,6 +338,8 @@ def main(argv=None):
     if bad:
         raise SystemExit(f'[중단] 게임 원장과 규칙 계산이 {len(bad)}건 불일치합니다. 첫 건: {bad[0]}')
     print(f'원장 대조 {len(checks)}건 전부 일치 (마지막 실적일 {state["snapshot_day"]})')
+    if state['discount_rates']:
+        print(discount_notice(state['discount_rates']))
 
     verify_network_connection()
     history = history_days(policy)

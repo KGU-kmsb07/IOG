@@ -899,7 +899,7 @@ def render_html(result, rows):
     selections.append(_row(['생산 안전재고 배수', '실행 계획 ×1 · 배수별 계획은 생산 탭 슬라이더에서 비교']))
     selections.append(_row(['할인 모드', escape(MODE_LABELS[mode])]))
     strategy_html = (
-        '<h3>사용자가 선택한 항목</h3><p class="hint">5.1.3에서 사용자가 고르는 것은 학습기간·수요모델·할인 모드뿐이고(생산 안전재고 배수는 생산 탭 슬라이더로 비교), '
+        '<h3>사용자가 선택한 항목</h3><p class="hint">5.1.4에서 사용자가 고르는 것은 학습기간·수요모델·할인 모드뿐이고(생산 안전재고 배수는 생산 탭 슬라이더로 비교), '
         '나머지는 계산 결과입니다.</p>' + _table(['항목', '선택'], selections)
         + '<h3>주의</h3>' + ('<ul>' + ''.join(f'<li>{escape(w)}</li>' for w in result['warnings']) + '</ul>'
                             if result['warnings'] else '<p class="empty">없음</p>'))
@@ -963,7 +963,7 @@ def render_html(result, rows):
     if result['warnings']:
         warning = '<div class="warning"><strong>확인 필요</strong><ul>' + ''.join(
             f'<li>{escape(w)}</li>' for w in result['warnings']) + '</ul></div>'
-    header = (f'<header><span class="eyebrow">IOG 5.1.3</span><h1>입력값 + 참고자료</h1>'
+    header = (f'<header><span class="eyebrow">IOG 5.1.4</span><h1>입력값 + 참고자료</h1>'
               f'<p class="period">{escape(_kdate(today))} ~ {escape(_kdate(input_end))}'
               f'<span>(게임 종료: {escape(_kdate(endgame))})</span></p>'
               f'<p class="muted">{escape(meta["round_id"])} · {escape(meta["team"])} · 계산 기준시각 {escape(_kdate(as_of))}'
@@ -973,9 +973,9 @@ def render_html(result, rows):
               + warning + '</header>')
     return ('<!doctype html><html lang="ko"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f'<title>IOG 5.1.3 게임 입력 · {today}</title>' + KATEX + PLOTLY + f'<style>{CSS}</style></head><body><main>'
+            f'<title>IOG 5.1.4 게임 입력 · {today}</title>' + KATEX + PLOTLY + f'<style>{CSS}</style></head><body><main>'
             + header + '<nav role="tablist" aria-label="게임 입력 보고서">' + ''.join(nav) + '</nav>' + body
-            + '<footer><p>made by kgu-kmsb07 (IOG 5.1.3)</p></footer></main>'
+            + '<footer><p>made by kgu-kmsb07 (IOG 5.1.4)</p></footer></main>'
             f'<div id="copy-status" role="status" aria-live="polite"></div><script>{SCRIPT}</script></body></html>')
 
 

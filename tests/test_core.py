@@ -19,7 +19,7 @@ from simulate import COST_KEYS, feasible_jobs, ledger_daily, reconcile_ledger, s
 ROOT = Path(__file__).resolve().parents[1]
 RULES = load_rules(ROOT / "userinput/professor's files/IOG_program_setting.txt")
 POLICY = load_policy(ROOT / 'settings/policy.json')
-STATE = load_status(ROOT / 'userinput/IOG_gamedata/status_raw.txt', POLICY['discount']['elasticity'])
+STATE = load_status(ROOT / 'tests/fixtures/status_team2_1121.txt', POLICY['discount']['elasticity'])   # 2조 11/21 실데이터 스냅샷
 TABLES, _ = load_tables(ROOT / "userinput/professor's files/ProcessingTimeTable_P1_P2.zip", RULES)
 
 

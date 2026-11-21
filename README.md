@@ -1,4 +1,4 @@
-# IOG 5.1.3 — DSS
+# IOG 5.1.4 — DSS
 
 IOG(재고·주문·생산 경영 게임)용 의사결정 지원 프로그램입니다. 4.x를 새로 짠 경량판으로,
 **게임 원장을 읽고 → 수요를 예측하고 → 생산·발주·순서·할인을 계획해 → 게임에 입력할 값을 출력**합니다.
@@ -15,6 +15,7 @@ IOG(재고·주문·생산 경영 게임)용 의사결정 지원 프로그램입
 pip install -r requirements.txt                 # Python 3.11
 python IOG.py                                   # 대화형 (Enter = 추천값)
 python IOG.py --yes --discount none             # 묻지 않고 추천값으로 실행
+python IOG.py --as-of 2026-11-07T21:00+09:00    # 저장소 기본 STATUS(가상 팀 템플릿)로 바로 실행해 보기
 python replay.py out.json                       # 재현 테스트: 라운드 첫날부터 이 프로그램이 운영했다면 + 종료일까지 예상 (약 15분)
 python -m pytest -q tests/                      # 테스트
 ```
@@ -30,7 +31,7 @@ python -m pytest -q tests/                      # 테스트
 입력 파일
 - `userinput/professor's files/IOG_program_setting.txt` — 게임 설정 (모든 비용·리드타임·BOM의 출처)
 - `userinput/professor's files/ProcessingTimeTable_P1_P2.zip` — 제품×요일 처리시간표
-- `userinput/IOG_gamedata/status_raw.txt` — 게임 STATUS (매일 새로 받아 교체)
+- `userinput/IOG_gamedata/status_raw.txt` — 게임 STATUS (매일 새로 받아 교체). 저장소에는 **가상 팀 템플릿**(EXAMPLE/TEAM_X, 11/01~07 실제 시장 수요 + 가상 생산·발주, 할인 2건 포함 — 할인 기록 형식 견본)이 들어 있어 실데이터 없이 바로 실행해 볼 수 있음. 자기 팀 STATUS를 붙여 넣으면 그 내용만 반영. 테스트는 `tests/fixtures/status_team2_1121.txt`(2조 11/21 스냅샷)로 게임 규칙을 검증
 - `userinput/IOG_gamedata/endgame_date` — 게임 종료일
 - `settings/policy.json` — 운영 파라미터 (학습기간, 종료일 안전재고 비율, IG, 할인 탄력도)
 
@@ -82,6 +83,8 @@ tests/            테스트
 
 ## 버전
 
+- **5.1.4** — 저장소 기본 STATUS를 가상 팀 템플릿으로 교체(실데이터 제외, 할인 기록 형식 포함), 테스트는 2조 스냅샷 고정 파일로,
+  실행 시 STATUS에 할인이 있으면 "할인 감지 … 할인 전 수요로 되돌려 계산" 안내(터미널·보고서 주의)
 - **5.1.3** — 팀원이 할인을 쓴 날도 처리: 원장 단가를 게임 할인가(⌊가격×(1−r)⌋, 250원 5% → 237원)로 대조하고, 그날 판매량은
   할인 전 수요(÷(1+r))로 되돌려 학습(원장 dc 사용, 할인 기록이 있으면 멈추던 장치 제거). 시뮬레이터 매출도 게임 할인가.
   할인이 없으면 결과는 5.1.2와 같음(같은 STATUS·기준시각으로 생산·발주·손익 전부 일치 확인)
