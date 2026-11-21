@@ -1,4 +1,4 @@
-"""IOG 5.1.2 — load → forecast → plan → output.
+"""IOG 5.1.3 — load → forecast → plan → output.
 사용자 선택은 수요모델과 할인 모드 두 가지뿐이고, 나머지는 계산 결과를 그대로 출력한다."""
 import argparse
 import sys
@@ -37,7 +37,7 @@ IG_LONG_ITERATIONS = 400
 
 
 def parse_args(argv):
-    ap = argparse.ArgumentParser(description='IOG 5.1.2 Lean DSS')
+    ap = argparse.ArgumentParser(description='IOG 5.1.3 Lean DSS')
     ap.add_argument('--as-of', help='기준시각 ISO (기본: 지금, KST)')
     ap.add_argument('--week', choices=('current', 'next'), default='next', help='입력 대상 주간 (기본: 다음 주)')
     ap.add_argument('--model', action='append', default=[], metavar='P=ID', help='수요모델 지정, 예: P1=timesfm+fx')
@@ -317,9 +317,9 @@ def main(argv=None):
     as_of = parse_as_of(args.as_of)
     rules = load_rules(PATHS['settings'])
     policy = ask_training_months(load_policy(PATHS['policy']), not args.yes)
-    state = load_status(PATHS['status'])
+    state = load_status(PATHS['status'], policy['discount']['elasticity'])
     endgame = parse_date(PATHS['endgame'].read_text(encoding='utf-8').strip())
-    print(f'IOG 5.1.2 · {state["meta"]["round_id"]} {state["meta"]["team"]} · 기준시각 {as_of:%Y-%m-%d %H:%M} KST')
+    print(f'IOG 5.1.3 · {state["meta"]["round_id"]} {state["meta"]["team"]} · 기준시각 {as_of:%Y-%m-%d %H:%M} KST')
 
     if state['sys_today'] < as_of.date():
         raise SystemExit(f'[중단] STATUS의 sys_today({state["sys_today"]})가 기준일({as_of.date()})보다 과거입니다. '

@@ -42,7 +42,7 @@ def main():
     args = ap.parse_args()
     t0 = time.monotonic()
     R, POL = load_rules(IOG.PATHS['settings']), load_policy(IOG.PATHS['policy'])
-    STATE = load_status(IOG.PATHS['status'])
+    STATE = load_status(IOG.PATHS['status'], POL['discount']['elasticity'])
     endgame = parse_date(IOG.PATHS['endgame'].read_text(encoding='utf-8').strip())
     init = _read_settings(IOG.PATHS['settings'])
     first_day, last_day = min(r['date'] for r in STATE['ledger']), STATE['snapshot_day']

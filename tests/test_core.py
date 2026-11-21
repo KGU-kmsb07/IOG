@@ -8,7 +8,7 @@ import pytest
 
 import discount as dsc
 import safety_stock as ssm
-from load import actual_flow, load_status, parse_status
+from load import actual_flow, load_status, parse_status, realized_demand
 from ordering import _lot_sizing, optimize_orders, plan_supply
 from rules import load_policy, load_rules, production_cost
 from scheduling import _best_insertion, iterated_greedy, load_tables, lower_bound, makespan, neh
@@ -19,7 +19,7 @@ from simulate import COST_KEYS, feasible_jobs, ledger_daily, reconcile_ledger, s
 ROOT = Path(__file__).resolve().parents[1]
 RULES = load_rules(ROOT / "userinput/professor's files/IOG_program_setting.txt")
 POLICY = load_policy(ROOT / 'settings/policy.json')
-STATE = load_status(ROOT / 'userinput/IOG_gamedata/status_raw.txt')
+STATE = load_status(ROOT / 'userinput/IOG_gamedata/status_raw.txt', POLICY['discount']['elasticity'])
 TABLES, _ = load_tables(ROOT / "userinput/professor's files/ProcessingTimeTable_P1_P2.zip", RULES)
 
 
@@ -80,7 +80,8 @@ def test_replay_reproduces_game_history():
               for o in STATE['sections']['MATERIAL_ORDERS']['rows'] if o['delivered_date'] not in ('None', 'NULL')]
     production = {(r['product'], r['date']): {'jobs': r['jobs'], 'makespan': r['makespan']} for r in STATE['produced']}
     demand = {p: {d: STATE['realized_demand'][p].get(d, 0) for d in days} for p in PRODUCTS}
-    rows = simulate(days, opening, orders, production, demand, {}, RULES, 0.0)
+    rows = simulate(days, opening, orders, production, demand, STATE['discount_rates'], RULES,
+                    POLICY['discount']['elasticity'])                 # 팀원이 할인한 날도 게임 규칙대로
     produced = {(r['product'], r['date']): r['produced_qty'] for r in STATE['produced']}
     actual = {r['date']: r for r in actual_flow(STATE)}
     ledger = {r['date']: r for r in ledger_daily(STATE)}
@@ -92,6 +93,19 @@ def test_replay_reproduces_game_history():
         for k in ('revenue', *COST_KEYS):
             assert r[k] == pytest.approx(ledger[d][k]), (d, k)
     assert all(rows[-1][f'{k}_close'] == STATE['inventory'][k] for k in (*PRODUCTS, *MATERIALS))
+
+
+def test_teammate_discount_is_restored_to_base_demand():
+    """팀원이 할인한 날: 원장 단가는 할인가(⌊250×0.95⌋ = 237원), 판매량은 할인 전 수요로 되돌린다."""
+    assert dsc.unit_price(250, 0.05) == 237 and dsc.unit_price(250, 0.2) == 200 and dsc.unit_price(350, 0) == 350
+    ledger = [{'action': 'SALES_P1', 'date': date(2026, 11, 20), 'description': '192255 items * $237, dc 0.05'},
+              {'action': 'SALES_P2', 'date': date(2026, 11, 20), 'description': '61907 items * $350, dc 0.00'}]
+    demand = realized_demand(ledger, 1.0)
+    assert demand['P1'][date(2026, 11, 20)] == 183_100 and demand['P2'][date(2026, 11, 20)] == 61_907
+    assert dsc.effective_demand(183_100, 0.05, 1.0) == 192_255                 # 되돌린 값에 다시 할인을 걸면 원장 값
+    for base in range(60_000, 60_200):                                           # 버림이 끼는 경우도 정확히 역산
+        for rate in (0.01, 0.03, 0.05, 0.17):
+            assert dsc.base_demand(dsc.effective_demand(base, rate, 1.0), rate, 1.0) == base
 
 
 def test_realized_demand_is_sales_plus_stockout():

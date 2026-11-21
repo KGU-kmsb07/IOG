@@ -5,6 +5,7 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from discount import base_demand
 from rules import PRODUCTS, MATERIALS
 from settings.time import KST, parse_date
 
@@ -82,11 +83,25 @@ def _sales_and_stockout(ledger):
     return out
 
 
-def realized_demand(ledger):
-    """게임일별 실현수요 = 판매량 + 품절량 (원장 SALES_P*, STOCKOUT_P*)."""
+def discount_rates(ledger):
+    """원장 SALES_P* 설명의 dc → {(제품, 날짜): 할인율}. 대시보드 할인 표에는 제품이 없어 원장 값을 쓴다."""
+    rates = {}
+    for row in ledger:
+        m = re.fullmatch(r'SALES_(P\d)', row['action'])
+        dc = re.search(r'dc (\d+(?:\.\d+)?)', row['description']) if m else None
+        if dc and float(dc[1]):
+            rates[(m[1], row['date'])] = float(dc[1])
+    return rates
+
+
+def realized_demand(ledger, elasticity):
+    """게임일별 수요 = 판매량 + 품절량 (원장 SALES_P*, STOCKOUT_P*). 팀원이 할인한 날은 할인으로 늘어난 몫을 빼
+    할인 전 수요로 되돌린다 — 수요예측 학습·백테스트의 실제값은 할인 전 수요여야 한다."""
     demand = {p: {} for p in PRODUCTS}
     for (_, p, d), qty in _sales_and_stockout(ledger).items():
         demand[p][d] = demand[p].get(d, 0) + qty
+    for (p, d), rate in discount_rates(ledger).items():
+        demand[p][d] = base_demand(demand[p][d], rate, elasticity)
     return demand
 
 
@@ -113,7 +128,7 @@ def actual_flow(state):
     return [rows[d] for d in days]
 
 
-def load_status(path):
+def load_status(path, elasticity):
     raw_bytes = Path(path).read_bytes()
     raw = raw_bytes.decode('utf-8-sig')
     if not raw.strip():
@@ -168,7 +183,8 @@ def load_status(path):
     return {
         'meta': meta, 'sys_today': sys_today, 'snapshot_day': snapshot_day, 'plan_start': plan_start,
         'inventory': inventory, 'pending_orders': pending, 'planned_production': planned,
-        'produced': produced, 'ledger': ledger, 'realized_demand': realized_demand(ledger),
+        'produced': produced, 'ledger': ledger, 'realized_demand': realized_demand(ledger, elasticity),
+        'discount_rates': discount_rates(ledger),
         'promotion_rows': sections['SALES_PROMOTIONS']['rows'], 'sections': sections,
         'source': {'path': str(path), 'sha256': hashlib.sha256(raw_bytes).hexdigest()},
     }
@@ -186,9 +202,6 @@ def load_market(rules, calendar, as_of, history_days, state):
     """yfinance 일봉 → 게임일 기준 관측치. 원장에 실현수요가 있는 날은 게임 값을 쓴다."""
     import yfinance as yf
 
-    if state['promotion_rows']:
-        raise ValueError('STATUS에 판매 프로모션 기록이 있습니다. 할인일 실현수요는 기본 수요가 아니므로 '
-                         '이 버전은 처리하지 않습니다.')
     start = as_of.date() - timedelta(days=history_days + 2)
     end = as_of.date() + timedelta(days=1)
     observations, comparison = {}, {}

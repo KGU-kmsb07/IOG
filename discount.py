@@ -33,6 +33,17 @@ def effective_demand(base, rate, elasticity):
     return math.floor(base * (1 + elasticity * rate))
 
 
+def unit_price(price, rate):
+    """게임 할인가 = ⌊가격 × (1 − 할인율)⌋ (원장: 250원 5% → 237원). round로 부동소수 오차(200 → 199.999…)를 먼저 없앤다."""
+    return math.floor(round(price * (1 - rate), 6))
+
+
+def base_demand(realized, rate, elasticity):
+    """할인한 날의 실현수요(판매+품절)를 할인 전 수요로 되돌린다 — effective_demand(버림)의 정확한 역은 올림.
+    192,255 → 183,100, 79,143 → 75,375 (75,375 × 1.05 = 79,143.75 → 버림 79,143). round로 부동소수 오차를 먼저 없앤다."""
+    return math.ceil(round(realized / (1 + elasticity * rate), 6))
+
+
 def optimize(window, opening, production, demand, rules, policy, terminal_value, floors, end_targets=None):
     """window: 날짜 리스트, opening: {p: 시작재고}, production: {(p, d): 생산량(개)},
     demand: {p: {d: 기본수요}}, terminal_value: {p: 마지막날 재고 1개의 가치},

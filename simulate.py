@@ -7,7 +7,7 @@
 import math
 import re
 
-from discount import effective_demand
+from discount import effective_demand, unit_price
 from rules import MATERIALS, PRODUCTS, production_cost
 
 
@@ -78,7 +78,7 @@ def simulate(days, opening, orders, production, demand, discounts, rules, elasti
             stock[p] -= sold
             if stock[p] > rules['max_stock']:
                 raise RuntimeError(f'{d} {p} 재고 {stock[p]:,}가 MAX_STOCK {rules["max_stock"]:,}를 넘습니다')
-            revenue += sold * rules['price'][p] * (1 - rate)
+            revenue += sold * unit_price(rules['price'][p], rate)              # 게임 할인가(버림)
             stockout += (want - sold) * rules['shortage_unit']
             row.update({f'{p}_demand': demand[p][d], f'{p}_discount': rate, f'{p}_effective_demand': want,
                         f'{p}_sales': sold, f'{p}_lost': want - sold, f'{p}_close': stock[p]})
@@ -171,8 +171,8 @@ def reconcile_ledger(state, rules):
         a, d, text = row['action'], row['date'], row['description']
         if m := re.fullmatch(r'SALES_(P\d)', a):
             qty, price, dc = _parse('SALES', text)
-            check('판매단가', d, m[1], rules['price'][m[1]], price)
-            check('판매매출', d, m[1], qty * price * (1 - dc), row['revenue'])
+            check('판매단가', d, m[1], unit_price(rules['price'][m[1]], dc), price)   # 원장 단가는 할인 적용 후 값
+            check('판매매출', d, m[1], qty * price, row['revenue'])
         elif m := re.fullmatch(r'SALES_INVENTORY_(P\d)', a):
             qty, unit = _parse('INVENTORY', text)
             check('완제품 유지비', d, m[1], qty * rules['fg_holding'], row['expense'])
