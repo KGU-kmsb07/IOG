@@ -700,7 +700,7 @@ def render_html(result, rows):
         + '<h3>안전재고와 예상 재고 · 개</h3>'
         + _table(['품목', 'SS*', f'{input_end} 마감 예상', f'{horizon_end} 마감 예상'], ss_rows)
         + '<h3>신규 발주</h3><p class="hint">발주는 그날 하루분만 입력할 수 있습니다. 입고일은 수량 아래에 표시합니다. '
-        '기확정 발주는 다시 입력하지 마세요.</p>' + order_table(days)
+        '기확정 발주는 다시 입력하지 마세요.</p>' + order_table(sorted({meta['order_day'], *days}))
         + _detail('기확정 발주 · 재입력 금지', _table(['발주일', '자재', '방식', '수량', '입고 예정'], pending_rows),
                   'committed-orders'))
 
