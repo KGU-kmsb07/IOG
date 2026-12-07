@@ -324,7 +324,7 @@ def _theory(result, registry):
                           f'{len(f["backtest"]["origins"])}주 · {r["n"]}일']))
     months = policy['forecast']['training_months']
     reason = ('<p>게임의 수요는 삼성전자 종가(P1)와 비트코인 종가(P2) 그 자체입니다. 따라서 수요예측은 시세 예측 문제이고, '
-              '한 모형을 고정하지 않고 후보 모형들을 <strong>같은 조건의 walk-forward 백테스트</strong>로 비교해 MAE가 가장 작은 '
+              '한 모형을 고정하지 않고 후보 모형들을 <strong>같은 조건의 walk-forward 백테스트</strong>로 비교해 MAPE가 가장 작은 '
               '모형을 추천합니다. 최종 선택은 사용자가 합니다. 모형 코드는 4.x에서 그대로 승계했습니다.</p>')
     concept = (
         '<ul>'
@@ -664,8 +664,8 @@ def render_html(result, rows):
         + f' · 백테스트 기준점 토요일 23:59 {len(origins)}주 ({origins[0]} ~ {origins[-1]})</p>'
         + '<h3>수요예측 · 예상 수량</h3>'
         + _table(['날짜', 'P1 예측 수요(개)', 'P2 예측 수요(개)'], fc_rows)
-        + _detail('후보 모델 백테스트 · MAE 최소 모델 추천',
-                  '<p class="hint">MAE가 가장 작은 모델을 추천합니다. 실패한 모델은 선택지에서 빠집니다.</p>'
+        + _detail('후보 모델 백테스트 · MAPE 최소 모델 추천',
+                  '<p class="hint">MAPE가 가장 작은 모델을 추천합니다. 실패한 모델은 선택지에서 빠집니다.</p>'
                   + _table(['제품', '모델', '학습기간', 'MAE', 'RMSE', 'MAPE', 'Bias'], bt_rows), 'candidate-backtest'))
 
     # ── 재고·발주 탭

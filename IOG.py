@@ -168,7 +168,7 @@ def plan(state, as_of, endgame, rules, policy, calendar, observations, exogenous
             if model not in ok:
                 raise SystemExit(f'[중단] --model {p}={model}: 백테스트를 통과한 후보가 아닙니다 {ok}')
         else:
-            model = ask(f'{p} 수요모델 선택', [(m, f'{m} (MAE {bt["models"][m]["MAE"]:,.0f}) [{arrows[p][m]}]') for m in ok],
+            model = ask(f'{p} 수요모델 선택', [(m, f'{m} (MAPE {bt["models"][m]["MAPE"]:.2f}%) [{arrows[p][m]}]') for m in ok],
                         bt['recommended'], interactive)
         demand = fc.final_forecast(model, observations[p], p, as_of, days[0], days[-1], rules, calendar,
                                    policy, exogenous)

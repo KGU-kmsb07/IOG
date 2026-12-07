@@ -168,7 +168,7 @@ def backtest(observations, product, models, as_of, rules, calendar, policy, exog
     ok = [m for m, r in results.items() if r['status'] == 'ok' and m != BASELINE]
     if not ok:
         raise RuntimeError(f'{product}: 모든 후보 모델의 백테스트가 실패했습니다')
-    return {'origins': origins, 'models': results, 'recommended': min(ok, key=lambda m: results[m]['MAE'])}
+    return {'origins': origins, 'models': results, 'recommended': min(ok, key=lambda m: results[m]['MAPE'])}
 
 
 def outlook(observations, product, models, as_of, rules, calendar, policy, exogenous, pools, n=7):
